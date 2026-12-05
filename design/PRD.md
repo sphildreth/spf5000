@@ -63,6 +63,7 @@ Technical household member who installs, configures, and maintains the device.
 - As an administrator, I want to configure slideshow timing and display behavior from a simple web page.
 - As an administrator, I want to configure the display sleep schedule from the admin UI instead of editing OS timers or browser flags.
 - As an administrator, I want to choose the display timezone in the admin UI and see both Pi-local and configured display time so quiet hours are easy to reason about.
+- As an administrator, I want to preview the slideshow without moving the frame's playback position or disturbing its current pass.
 - As an administrator, I want to upload, remove, and organize pictures stored on the frame.
 - As an administrator, I want to see sync and device health information.
 - As an administrator, I want a one-time first-run setup flow that creates the local admin account for the frame.
@@ -80,7 +81,7 @@ Technical household member who installs, configures, and maintains the device.
 - Display fullscreen slideshow on HDMI-connected monitor.
 - Shuffle and sequential playback modes.
 - Configurable dwell time per image.
-- Configurable fit modes: contain, cover, smart center-fit.
+- Configurable fit modes: contain and cover.
 - Automatic resume after reboot.
 - Default transition mode should support horizontal slide animation with no visible full-black frame.
 - Playback should use preloaded assets and never intentionally blank the screen during normal image-to-image transitions.

@@ -1,5 +1,5 @@
 export type FitMode = 'contain' | 'cover'
-export type PlaybackMode = 'shuffle' | 'sequential'
+export type PlaybackMode = 'shuffle_bag' | 'shuffle_random' | 'sequential'
 export type BackgroundFillMode =
   | 'black'
   | 'dominant_color'
@@ -601,10 +601,6 @@ export function asArray<T>(value: unknown, mapItem: (item: unknown, index: numbe
 
 export function asFitMode(value: unknown, fallback: FitMode = 'contain'): FitMode {
   return value === 'cover' ? 'cover' : fallback
-}
-
-export function playbackModeFromShuffle(shuffleEnabled: boolean): PlaybackMode {
-  return shuffleEnabled ? 'shuffle' : 'sequential'
 }
 
 export function normalizeAuthSessionResponse(value: unknown): AuthSessionResponse {

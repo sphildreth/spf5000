@@ -4,6 +4,10 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+// Some shells (and the precheck harness) export both NO_COLOR and FORCE_COLOR. Node warns when
+// both are present, and this config forwards process.env to the web server and browser workers.
+delete process.env.NO_COLOR
+
 /**
  * End-to-end runs drive the appliance the way it actually ships: the backend serves the built
  * frontend out of `frontend/dist`, so the web server below builds and then launches the app

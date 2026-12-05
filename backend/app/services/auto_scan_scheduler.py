@@ -14,7 +14,6 @@ from typing import Callable
 import structlog
 from croniter import croniter
 
-from app.core.config import settings
 from app.repositories.settings_repository import SettingsRepository
 
 LOGGER = structlog.get_logger(__name__)

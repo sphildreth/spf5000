@@ -614,7 +614,6 @@ def test_playlist_items_have_background_metadata(test_client, tmp_path, monkeypa
 
 def test_playlist_item_background_fallback_on_missing_variant(test_client) -> None:
     """Playlist items return background=None (not an error) when the display variant is absent."""
-    import json
     from pathlib import Path
 
     sources_response = test_client.get("/api/sources")
@@ -633,8 +632,6 @@ def test_playlist_item_background_fallback_on_missing_variant(test_client) -> No
     assets = assets_resp.json()
     assert len(assets) >= 1
     asset = assets[0]
-    display_url = asset["display_url"]  # /api/assets/<id>/variants/display
-
     # Download the variant to find its path indirectly, then unlink it.
     # We instead patch the variant path to a nonexistent file via the DB.
     # Easier: just delete the file from the filesystem.
@@ -660,3 +657,97 @@ def test_playlist_item_background_fallback_on_missing_variant(test_client) -> No
     if item_match is not None:
         # None is the safe fallback
         assert item_match["background"] is None or isinstance(item_match["background"], dict)
+
+
+def test_display_variants_are_sized_for_contain_playback(test_client) -> None:
+    settings_response = test_client.put(
+        "/api/settings",
+        json={
+            "frame_name": "SPF5000",
+            "display_variant_width": 1600,
+            "display_variant_height": 900,
+            "thumbnail_max_size": 400,
+            "slideshow_interval_seconds": 30,
+            "transition_mode": "slide",
+            "transition_duration_ms": 700,
+            "fit_mode": "contain",
+            "shuffle_enabled": True,
+            "shuffle_bag_enabled": True,
+            "selected_collection_id": "default-collection",
+            "active_display_profile_id": "default-display-profile",
+        },
+    )
+    assert settings_response.status_code == 200
+
+    upload_response = test_client.post(
+        "/api/assets/upload",
+        data={"collection_id": "default-collection"},
+        files=[
+            ("files", _image_upload_with_size("wide.jpg", (0, 0, 255), (2048, 1337))),
+        ],
+    )
+    assert upload_response.status_code == 201
+
+    assets_response = test_client.get("/api/assets", params={"collection_id": "default-collection"})
+    asset = assets_response.json()[0]
+    variant_response = test_client.get(asset["display_url"])
+    assert variant_response.status_code == 200
+
+    with Image.open(BytesIO(variant_response.content)) as variant_image:
+        # Contain fits the whole image inside the box instead of sizing for a cover crop.
+        assert variant_image.width <= 1600
+        assert variant_image.height <= 900
+        assert variant_image.height == 900
+
+
+def test_original_variant_requires_admin_and_derivatives_are_cacheable(test_client) -> None:
+    upload_response = test_client.post(
+        "/api/assets/upload",
+        data={"collection_id": "default-collection"},
+        files=[("files", _image_upload("private.jpg", (10, 20, 30)))],
+    )
+    assert upload_response.status_code == 201
+
+    asset = test_client.get("/api/assets").json()[0]
+    original_url = asset["original_url"]
+    display_url = asset["display_url"]
+
+    # The admin session may fetch the full-resolution original.
+    assert test_client.get(original_url).status_code == 200
+
+    display_response = test_client.get(display_url)
+    assert display_response.status_code == 200
+    assert "max-age=3600" in display_response.headers.get("cache-control", "")
+    assert "public" in display_response.headers.get("cache-control", "")
+    assert "attachment" not in display_response.headers.get("content-disposition", "")
+
+    # Public display consumers never get originals, even though the public playlist exposes ids.
+    test_client.cookies.clear()
+    assert test_client.get(original_url).status_code == 401
+    assert test_client.get(display_url).status_code == 200
+
+
+def test_display_variant_preserves_source_icc_profile(test_client) -> None:
+    from PIL import ImageCms
+
+    profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    buffer = BytesIO()
+    Image.new("RGB", (1200, 800), color=(40, 90, 160)).save(
+        buffer, format="JPEG", icc_profile=profile
+    )
+    buffer.seek(0)
+
+    upload_response = test_client.post(
+        "/api/assets/upload",
+        data={"collection_id": "default-collection"},
+        files=[("files", ("profiled.jpg", buffer, "image/jpeg"))],
+    )
+    assert upload_response.status_code == 201
+
+    asset = test_client.get("/api/assets").json()[0]
+    variant_response = test_client.get(asset["display_url"])
+    assert variant_response.status_code == 200
+
+    with Image.open(BytesIO(variant_response.content)) as variant_image:
+        embedded = variant_image.info.get("icc_profile")
+    assert embedded, "display derivative dropped the source ICC profile"

@@ -218,6 +218,26 @@ def test_new_assets_surface_within_a_few_slides(test_client: TestClient) -> None
     assert len(set(upcoming)) == len(upcoming)
 
 
+def test_new_assets_do_not_displace_the_next_queued_photo(test_client: TestClient) -> None:
+    """A refresh can land mid-transition; the photo already being shown must stay at the cursor."""
+    _seed()
+    svc = DisplayService()
+    playlist = svc.get_playlist()
+    order = [item.asset_id for item in playlist.items]
+    for asset_id in order[:10]:
+        svc.report_playback_position(asset_id, playlist.collection_id)
+
+    next_queued = order[10]
+    fresh_ids = [f"asset-{100 + offset}" for offset in range(5)]
+    for asset_id in fresh_ids:
+        _insert_asset(asset_id)
+
+    upcoming = _upcoming(svc.get_playlist())
+    assert upcoming[0] == next_queued
+    for asset_id in fresh_ids:
+        assert asset_id in upcoming
+
+
 def test_progress_walks_the_cursor_and_never_moves_backwards(test_client: TestClient) -> None:
     _seed()
     svc = DisplayService()
@@ -426,3 +446,104 @@ def test_playlist_exposes_playback_fields(test_client: TestClient) -> None:
     assert body["playback_cycle_id"]
     assert body["playback_position"] == 0
     assert len(body["items"]) == ASSET_COUNT
+
+
+def test_shuffle_random_advances_through_duplicate_occurrences(test_client: TestClient) -> None:
+    """`shuffle_random` orders contain duplicate ids by design; the cursor must still walk them."""
+    _seed()
+    svc = DisplayService()
+    svc.update_config({"shuffle_bag_enabled": False})
+
+    playlist = svc.get_playlist()
+    assert playlist.playback_mode == PLAYBACK_MODE_SHUFFLE_RANDOM
+    order = [item.asset_id for item in playlist.items]
+
+    for index, asset_id in enumerate(order):
+        moved = svc.report_playback_position(asset_id, playlist.collection_id)
+        assert moved is not None, f"position {index} ({asset_id!r}) was not reportable"
+        if index < len(order) - 1:
+            assert svc.get_playlist().playback_position == index + 1
+
+    # The pin is not stuck on the final duplicate: a refresh rolls to the next pass.
+    rolled = svc.get_playlist()
+    assert rolled.playback_position == 0
+    assert rolled.playback_cycle_id != playlist.playback_cycle_id
+
+
+def test_new_cycle_does_not_open_with_the_photo_that_just_closed_the_pass(
+    test_client: TestClient, monkeypatch
+) -> None:
+    import app.services.display_service as display_module
+
+    asset_ids = _seed()
+    svc = DisplayService()
+    playlist = svc.get_playlist()
+    order = [item.asset_id for item in playlist.items]
+    for asset_id in order:
+        svc.report_playback_position(asset_id, playlist.collection_id)
+
+    last_shown = order[-1]
+    # Force the next permutation to start with the photograph that just ended the previous pass.
+    monkeypatch.setattr(
+        display_module.random,
+        "sample",
+        lambda population, k: [last_shown] + [a for a in population if a != last_shown],
+    )
+
+    next_pass = svc.get_playlist()
+    assert next_pass.playback_cycle_id != playlist.playback_cycle_id
+    assert next_pass.items[0].asset_id != last_shown
+    assert len(next_pass.items) == len(asset_ids)
+
+
+def test_preview_playlist_never_mutates_playback_state(test_client: TestClient) -> None:
+    _seed()
+    svc = DisplayService()
+    playlist = svc.get_playlist()
+    for item in playlist.items[:5]:
+        svc.report_playback_position(item.asset_id, playlist.collection_id)
+
+    key = DEFAULT_COLLECTION_ID
+    before = svc.playback_repo.get_cycle(key)
+    preview = svc.get_playlist(preview=True)
+    after = svc.playback_repo.get_cycle(key)
+
+    assert after == before
+    assert preview.playback_cycle_id == before.cycle_id
+    assert preview.playback_position == before.position
+    assert [item.asset_id for item in preview.items] == [item.asset_id for item in playlist.items]
+
+
+def test_preview_at_pass_end_does_not_deal_a_new_cycle(test_client: TestClient) -> None:
+    _seed()
+    svc = DisplayService()
+    playlist = svc.get_playlist()
+    for item in playlist.items:
+        svc.report_playback_position(item.asset_id, playlist.collection_id)
+
+    key = DEFAULT_COLLECTION_ID
+    before = svc.playback_repo.get_cycle(key)
+    assert before is not None and before.position == len(before.order)
+
+    preview = svc.get_playlist(preview=True)
+    assert preview.playback_cycle_id == before.cycle_id
+    assert preview.playback_position == 0
+    assert svc.playback_repo.get_cycle(key) == before
+
+    # A normal read performs the rollover the preview deliberately skipped.
+    normal = svc.get_playlist()
+    assert normal.playback_cycle_id != before.cycle_id
+    assert normal.playback_position == 0
+
+
+def test_preview_playlist_endpoint_is_public_and_read_only(fresh_client: TestClient) -> None:
+    _seed()
+    key = DEFAULT_COLLECTION_ID
+    svc = DisplayService()
+    assert svc.playback_repo.get_cycle(key) is None
+
+    response = fresh_client.get("/api/display/playlist", params={"preview": "1"})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["items"]
+    assert svc.playback_repo.get_cycle(key) is None

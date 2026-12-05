@@ -4,7 +4,6 @@ from app.api.deps import require_admin
 from app.api.rate_limit import rate_limited
 from app.schemas.display import (
     DisplayConfigUpdateRequest,
-    DisplayPlaylistResponse,
     DisplayProfileResponse,
     DisplayRefreshResponse,
     PlaybackProgressRequest,
@@ -58,10 +57,17 @@ def refresh_display_cache(
 )  # intentionally public
 def get_display_playlist(
     collection_id: str | None = None,
+    preview: bool = False,
     svc: DisplayService = Depends(get_display_service),
 ) -> PublicDisplayPlaylistResponse:
+    """Serve the playback order.
+
+    ``?preview=1`` serves the administrator's read-only view of the current pass: it never deals,
+    reconciles, or persists playback state, so opening a preview cannot perturb the kiosk's cycle
+    (ADR 0026).
+    """
     return PublicDisplayPlaylistResponse.from_domain(
-        svc.get_playlist(collection_id=collection_id)
+        svc.get_playlist(collection_id=collection_id, preview=preview)
     )
 
 

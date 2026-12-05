@@ -96,7 +96,9 @@ Local import folder  ────►  LocalFilesProvider  ────►  impor
 
 ### Display behavior
 
-The fullscreen `/display` route is intentionally separate from the admin shell. It stays public, runs without admin chrome, uses a hidden cursor, preloads the next slide before transitioning, supports configurable `black`, `dominant_color`, `gradient`, `soft_vignette`, `palette_wash`, `blurred_backdrop`, `mirrored_edges`, and `adaptive_auto` background presentation, keeps cached display-variant metadata as the source for color-based modes, may reuse the display variant directly for image-based modes, and can render an intentional black fullscreen sleep state during configured quiet hours evaluated in the configured display timezone or the Pi-local timezone when none is set. The `/display` route also applies the active token-based theme to its chrome when a theme is selected.
+The fullscreen `/display` route is intentionally separate from the admin shell. It stays public, runs without admin chrome, uses a hidden cursor, preloads the next slide before transitioning, supports configurable `black`, `dominant_color`, `gradient`, `soft_vignette`, `palette_wash`, `blurred_backdrop`, `mirrored_edges`, and `adaptive_auto` background presentation, keeps cached display-variant metadata as the source for color-based modes, may reuse the display variant directly for image-based modes, and can render an intentional black fullscreen sleep state during configured quiet hours evaluated in the configured display timezone or the Pi-local timezone when none is set. Quiet hours and fullscreen alerts pause the slideshow timers instead of advancing photographs behind the overlay. The `/display` route also applies the active token-based theme to its chrome when a theme is selected.
+
+The kiosk is the single writer of the persisted playback cycle. The admin **Preview display** link opens `/display?preview=1`, a read-only view that never deals a cycle or advances the cursor, so previewing from a laptop cannot move the frame's place in the slideshow (see ADR `0026`).
 
 Weather and alert overlays are also display concerns, but they still follow the same appliance rules: weather and alerts are fetched and cached by the backend, `/display` consumes only cached data, and sleep mode remains the highest-precedence fullscreen state.
 
@@ -311,8 +313,8 @@ Backend commands assume `backend/.venv` exists; activate it or use `.venv/bin/py
 | --- | --- |
 | Start backend | `make backend` |
 | Start frontend dev server | `make frontend` |
-| Run every quality gate before a commit or PR | `./scripts/do-prechecks.py` |
-| Run prechecks with Playwright and/or Ruff | `./scripts/do-prechecks.py --include-e2e --include-lint` |
+| Run the default quality gates before a commit or PR | `./scripts/do-prechecks.py` |
+| Run all quality gates (Ruff and Playwright) | `./scripts/do-prechecks.py --include-lint --include-e2e` |
 | Run prechecks for one side of the stack | `./scripts/do-prechecks.py --frontend-only` |
 | Run backend tests | `make test` |
 | Run one backend test | `cd backend && .venv/bin/python -m pytest tests/test_health.py::test_health` |
@@ -332,6 +334,7 @@ per-check timing summary:
 3. Vitest
 4. `npm run build`, rejecting warning output
 5. the backend pytest suite
+6. `ruff check backend` when `--include-lint` is passed
 
 The script is read-only apart from normal build output; it never commits or pushes. Use
 `--list` to preview the plan and `--frontend-only` / `--backend-only` to narrow scope. It also
@@ -342,8 +345,8 @@ backend test otherwise dies inside `ctypes` with an opaque error.
 (`cd frontend && npm run playwright:install`); the Playwright config then builds the frontend,
 starts its own backend on `127.0.0.1:8000` against a throwaway state directory, and shuts it
 down — so nothing has to be listening on that port and no run ever touches `backend/data`.
-Ruff runs with `--include-lint` but is not an adopted gate yet, so its pre-existing findings
-currently fail that check.
+Ruff is configured in `backend/pyproject.toml` and installed with the backend requirements;
+pass `--include-lint` to add the lint gate, which the CI backend job runs.
 
 Tests must pass on the first attempt; Vitest therefore runs without retries. Pass
 `--retries 1` only while debugging a timing-sensitive test. For coverage, run
@@ -448,6 +451,8 @@ SPF5000 is intentionally focused:
 - database backup and restore cover DecentDB state only; original media still requires collection export or other filesystem migration
 - destructive library management remains intentionally limited
 - authentication is single-admin and local-account only
+- one display writer is supported per playable scope; administrators should use the read-only `/display?preview=1` view rather than opening a second plain `/display` tab
+- generated display derivatives follow the fit mode configured at import time; changing the fit mode applies to future imports
 - the product is image-focused; video-first playback is not a goal for this version
 
 ## Contributing

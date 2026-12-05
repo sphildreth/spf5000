@@ -2,13 +2,11 @@ from __future__ import annotations
 
 import structlog
 from datetime import datetime, timezone
-from pathlib import Path
 
 from PIL import Image
 
 from app.core.config import settings
 from app.db.connection import (
-    decentdb,
     exclusive_database_access,
     get_connection,
     is_null_connection,

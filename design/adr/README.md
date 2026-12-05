@@ -24,3 +24,4 @@
 - 0023 Per-collection storage subdirectories
 - 0024 Server-owned persisted shuffle bag for slideshow playback
 - 0025 Bound sessionless display endpoints by client IP
+- 0026 Use a read-only display preview and a single-writer playback contract

@@ -48,8 +48,11 @@ export async function updateDisplayConfig(request: DisplayConfigUpdateRequest): 
   return normalizeDisplayConfig(payload)
 }
 
-export async function getDisplayPlaylist(): Promise<DisplayPlaylist> {
-  const payload = await apiGet<unknown>('/api/display/playlist')
+export async function getDisplayPlaylist(preview = false): Promise<DisplayPlaylist> {
+  // A preview is read-only: the backend returns the current pass without dealing, reconciling, or
+  // persisting playback state, and the client never reports progress (ADR 0026).
+  const path = preview ? '/api/display/playlist?preview=1' : '/api/display/playlist'
+  const payload = await apiGet<unknown>(path)
   const record = asRecord(payload)
 
   return {
@@ -77,18 +80,19 @@ export async function getNewAssetsCount(since: string, collectionId?: string | n
 /**
  * Advance the server-owned playback cursor past a photograph the display has just shown (ADR 0024).
  *
- * Best effort by design: a failed report can cost at most one repeated photograph on the next
- * resume, so it must never surface an error into slideshow playback.
+ * Returns the server's response, including its current position and cycle id when the report was
+ * rejected. The caller uses that to re-anchor instead of walking a stale order forever. A network
+ * failure returns null; playback never blocks on this call.
  */
 export async function reportPlaybackProgress(
   assetId: string,
   collectionId?: string | null,
   playbackCycleId?: string | null,
-): Promise<boolean> {
+): Promise<PlaybackProgressResponse | null> {
   try {
     // playback_cycle_id lets the server ignore reports from a display that missed a cycle
     // rollover, so a stale tab cannot advance the fresh pass (ADR 0024).
-    const response = await apiPost<
+    return await apiPost<
       { asset_id: string; collection_id?: string | null; playback_cycle_id?: string | null },
       PlaybackProgressResponse
     >('/api/display/playlist/progress', {
@@ -96,9 +100,8 @@ export async function reportPlaybackProgress(
       ...(collectionId ? { collection_id: collectionId } : {}),
       ...(playbackCycleId ? { playback_cycle_id: playbackCycleId } : {}),
     })
-    return response.accepted === true
   } catch {
-    return false
+    return null
   }
 }
 

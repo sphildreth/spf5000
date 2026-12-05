@@ -5,11 +5,11 @@ Checks are ordered from quickest feedback to longest-running work, and execution
 stops at the first failure. Everything here is read-only apart from the frontend
 build output; nothing in this script commits, pushes, or rewrites git history.
 
-Backend linting is opt-in because the repository does not configure Ruff yet, so
-`ruff check backend` currently reports pre-existing findings. End-to-end tests are opt-in
-because they need installed Playwright browsers; `playwright.config.ts` builds the frontend
-and starts its own backend on 127.0.0.1:8000 against throwaway state, so nothing to stop
-should be listening on that port.
+Backend linting is part of the opt-in `--include-lint` gate and is configured in
+`backend/pyproject.toml`; Ruff is installed with the backend requirements. End-to-end tests
+are opt-in because they need installed Playwright browsers; `playwright.config.ts` builds the
+frontend and starts its own backend on 127.0.0.1:8000 against throwaway state, so nothing to
+stop should be listening on that port.
 
 Examples:
     ./scripts/do-prechecks.py
@@ -114,8 +114,8 @@ def parse_args() -> argparse.Namespace:
         "--include-lint",
         action="store_true",
         help=(
-            "Run `ruff check backend`. Ruff is not configured for this repository "
-            "yet, so pre-existing findings currently fail this gate."
+            "Run `ruff check backend` using the backend virtualenv (configured in "
+            "backend/pyproject.toml)."
         ),
     )
     parser.add_argument(
@@ -197,8 +197,8 @@ def checks_for(
         checks.append(
             Check(
                 name="Backend lint",
-                command=("ruff", "check", "backend"),
-                detail="Ruff lint of the backend (not adopted as a gate yet).",
+                command=(str(VENV_PYTHON), "-m", "ruff", "check", "backend"),
+                detail="Ruff lint of the backend (configured in backend/pyproject.toml).",
                 tags=("backend",),
             )
         )
@@ -251,8 +251,10 @@ def validate_environment(options: argparse.Namespace) -> None:
             f"{VENV_PYTHON.relative_to(REPO_ROOT)} is missing; create the backend "
             "virtualenv first (see README 'Development')"
         )
-    if needs_backend and options.include_lint and shutil.which("ruff") is None:
-        problems.append("ruff is not available on PATH (requested via --include-lint)")
+    if needs_backend and options.include_lint and not venv_module_available("ruff"):
+        problems.append(
+            "ruff is not installed in the backend virtualenv (requested via --include-lint)"
+        )
     if needs_backend and VENV_PYTHON.is_file() and not decentdb_importable():
         problems.append(
             f"{VENV_PYTHON.relative_to(REPO_ROOT)} cannot import the DecentDB Python "
@@ -281,6 +283,23 @@ def validate_environment(options: argparse.Namespace) -> None:
             Panel(message, title="[red]Cannot run prechecks[/red]", border_style="red")
         )
         raise SystemExit(2)
+
+
+def venv_module_available(module: str) -> bool:
+    """Whether the backend virtualenv can run *module* as a tool (for opt-in checks)."""
+    try:
+        return (
+            subprocess.run(
+                (str(VENV_PYTHON), "-m", module, "--version"),
+                cwd=REPO_ROOT,
+                capture_output=True,
+                check=False,
+                timeout=30,
+            ).returncode
+            == 0
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def decentdb_importable() -> bool:
@@ -331,8 +350,10 @@ def run_check(check: Check, *, position: int, total: int) -> CheckResult:
     started_at = time.monotonic()
     warning_lines: list[str] = []
     environment = os.environ.copy()
-    # Keep child output deterministic and coloured for the live renderer.
+    # Keep child output deterministic and coloured for the live renderer. Node warns when both
+    # FORCE_COLOR and NO_COLOR are present, so the renderer's choice wins for child processes.
     environment.setdefault("FORCE_COLOR", "1")
+    environment.pop("NO_COLOR", None)
 
     try:
         process = subprocess.Popen(

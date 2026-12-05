@@ -104,7 +104,11 @@ async function mountEngine(server: ReturnType<typeof createCycleServer>) {
       shown.push(assetId)
       reports.push({ assetId, cycleId })
       server.report(assetId)
-      return true
+      return {
+        accepted: true,
+        playback_position: server.playlist().playback_position,
+        playback_cycle_id: cycleId ?? '',
+      }
     },
   )
 
@@ -245,4 +249,135 @@ describe('useSlideshowEngine', () => {
     // The advance was deferred instead of burning a position in the cycle.
     expect(shown).toEqual(committed)
   })
+
+  it('pauses advancement during sleep and resumes on wake', async () => {
+    const server = createCycleServer()
+    const { shown, engine } = await mountEngine(server)
+    const before = shown.length
+
+    engine.current.isSleepingRef.current = true
+    engine.current.clearTimers()
+    engine.current.scheduleAdvance(1_000)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SLIDE_STEP_MS * 2)
+    })
+    expect(shown.length).toBe(before)
+
+    engine.current.isSleepingRef.current = false
+    engine.current.scheduleAdvance(1_000)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(7_000)
+    })
+    expect(shown.length).toBeGreaterThan(before)
+  })
+
+  it('pauses advancement during a fullscreen alert and resumes after it clears', async () => {
+    const server = createCycleServer()
+    const { shown, engine } = await mountEngine(server)
+    const before = shown.length
+
+    engine.current.isFullscreenAlertActiveRef.current = true
+    engine.current.clearTimers()
+    engine.current.scheduleAdvance(1_000)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SLIDE_STEP_MS * 2)
+    })
+    expect(shown.length).toBe(before)
+
+    engine.current.isFullscreenAlertActiveRef.current = false
+    engine.current.scheduleAdvance(1_000)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(7_000)
+    })
+    expect(shown.length).toBeGreaterThan(before)
+  })
+
+  it('anchors on the new cycle position when a refresh deals a fresh pass', async () => {
+    const server = createCycleServer()
+    const { shown, engine } = await mountEngine(server)
+
+    for (let index = 0; index < 3; index += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(SLIDE_STEP_MS)
+      })
+    }
+    const committed = shown[shown.length - 1]
+    const firstOfNewPass = ASSET_IDS.find((assetId) => assetId !== committed) ?? ASSET_IDS[0]
+    const newOrder = [
+      firstOfNewPass,
+      committed,
+      ...ASSET_IDS.filter(
+        (assetId) => assetId !== firstOfNewPass && assetId !== committed,
+      ),
+    ]
+    engine.current.playlistRef.current = {
+      ...server.playlist(),
+      playback_cycle_id: 'cycle-refresh',
+      playback_position: 0,
+      items: newOrder.map(toItem),
+    }
+
+    const before = shown.length
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SLIDE_STEP_MS)
+    })
+
+    // The old behaviour continued at the on-screen photo's index in the new permutation, skipping
+    // the beginning of the pass. A fresh cycle must anchor on playback_position.
+    expect(shown[before]).toBe(newOrder[0])
+  })
+
+  it('re-anchors on the server position after repeated progress rejections', async () => {
+    const server = createCycleServer()
+    const { shown, engine } = await mountEngine(server)
+    const serverPosition = 5
+    server.advanceTo(serverPosition)
+    vi.mocked(reportPlaybackProgress).mockImplementation(
+      async (assetId: string, _collectionId?: string | null, cycleId?: string | null) => {
+        shown.push(assetId)
+        return {
+          accepted: false,
+          playback_position: serverPosition,
+          playback_cycle_id: cycleId ?? '',
+        }
+      },
+    )
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SLIDE_STEP_MS)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SLIDE_STEP_MS)
+    })
+    const before = shown.length
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SLIDE_STEP_MS)
+    })
+
+    expect(shown[before]).toBe(server.orderAt(serverPosition))
+  })
+
+  it('skips an unreadable photograph instead of stalling the pass', async () => {
+    const brokenAsset = ASSET_IDS[2]
+    class PartiallyFailingImage extends FakeImage {
+      set src(value: string) {
+        if (value.includes(brokenAsset)) {
+          Promise.resolve().then(() => this.onerror?.())
+          return
+        }
+        super.src = value
+      }
+    }
+    vi.stubGlobal('Image', PartiallyFailingImage)
+
+    const server = createCycleServer()
+    const { shown } = await mountEngine(server)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SLIDE_STEP_MS * 3)
+    })
+
+    // The unreadable position is consumed after the retry budget, and the pass continues.
+    expect(shown).toContain(ASSET_IDS[3])
+  }, 30_000)
 })

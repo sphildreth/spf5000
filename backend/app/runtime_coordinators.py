@@ -33,7 +33,6 @@ def start_background_coordinators(app: FastAPI) -> None:
 
         def trigger_scan_and_import() -> None:
             """Trigger an automatic scan and import of new files."""
-            from app.core.config import settings
 
             source_id = settings_repo.get_setting("auto_scan_source_id", "default-local-files")
             collection_id = settings_repo.get_setting("selected_collection_id", "default-collection")

@@ -1,3 +1,4 @@
+# ruff: noqa: E402
 import argparse
 import gc
 import os
@@ -19,7 +20,6 @@ from PIL import Image
 
 from app.core.config import settings
 from app.db.bootstrap import bootstrap_database
-from app.db.connection import get_connection
 from app.repositories.asset_repository import AssetRepository
 from app.repositories.settings_repository import SettingsRepository
 from app.services.asset_ingest_service import AssetIngestService

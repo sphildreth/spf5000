@@ -82,7 +82,6 @@ def configure_auto_scan(request: dict, admin: dict = Depends(require_admin)) -> 
         settings_repo.set_setting("auto_scan_source_id", request["auto_scan_source_id"])
 
     # Reload coordinator settings
-    from app.runtime_coordinators import get_coordinator_status
     # The coordinator will reload settings on next iteration
 
     return {

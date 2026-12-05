@@ -1505,6 +1505,23 @@ textarea {
   z-index: 100;
 }
 
+/* A deliberate, low-key marker so an administrator never mistakes a preview tab for the frame. */
+.display-preview-badge {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 101;
+  padding: 0.35rem 0.7rem;
+  border-radius: 999px;
+  background: rgba(15, 17, 22, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: var(--muted);
+  font-size: 0.78rem;
+  letter-spacing: 0.02em;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
 @media (max-width: 920px) {
   .app-shell {
     grid-template-columns: 1fr;

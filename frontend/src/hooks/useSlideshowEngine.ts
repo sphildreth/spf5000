@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { buildBackgroundStyle, getDefaultDisplayConfig, reportPlaybackProgress } from '../api/display'
 import type {
   BackgroundFillMode,
   DisplayConfig,
   DisplayPlaylist,
-  DisplayTransitionMode,
   PlaylistItem,
 } from '../api/types'
 
@@ -13,18 +12,6 @@ type LayerStage = 'hidden' | 'prepped' | 'visible' | 'incoming' | 'outgoing'
 interface DisplayLayer {
   item: PlaylistItem | null
   stage: LayerStage
-}
-
-interface TransitionStyleVars {
-  hiddenX: string
-  hiddenY: string
-  hiddenOpacity: string
-  preppedX: string
-  preppedY: string
-  preppedOpacity: string
-  outgoingX: string
-  outgoingY: string
-  outgoingOpacity: string
 }
 
 interface DisplayBackgroundPresentation {
@@ -37,6 +24,12 @@ type ResolvedBackgroundFillMode = Exclude<BackgroundFillMode, 'adaptive_auto'>
 // Fallback pacing used when a slide cannot be shown, so the playback loop can never stall.
 const TRANSITION_RETRY_DELAY_MS = 1_000
 const LOAD_RETRY_DELAY_MS = 5_000
+// A broken derivative must not be retried forever: after this many attempts the engine consumes
+// the position and moves on. The same budget applies to the first frame during boot.
+const MAX_ASSET_LOAD_ATTEMPTS = 3
+const MAX_BOOT_LOAD_ATTEMPTS = 5
+const PRELOAD_TIMEOUT_MS = 12_000
+const MAX_PRELOAD_CACHE_ENTRIES = 8
 
 const INITIAL_LAYERS: DisplayLayer[] = [
   { item: null, stage: 'hidden' },
@@ -78,7 +71,15 @@ interface SlideshowCallbacks {
   onCycleComplete: () => Promise<void>
 }
 
-export function useSlideshowEngine(callbacks: SlideshowCallbacks) {
+interface SlideshowEngineOptions {
+  /** A preview walks the served order but never advances the server cursor (ADR 0026). */
+  reportProgress?: boolean
+}
+
+export function useSlideshowEngine(
+  callbacks: SlideshowCallbacks,
+  options: SlideshowEngineOptions = {},
+) {
   const [playlist, setPlaylist] = useState<DisplayPlaylist>(EMPTY_PLAYLIST)
   const [layers, setLayers] = useState<DisplayLayer[]>(INITIAL_LAYERS)
   const [loading, setLoading] = useState(true)
@@ -93,6 +94,17 @@ export function useSlideshowEngine(callbacks: SlideshowCallbacks) {
   const transitionRef = useRef(false)
   const advanceTimerRef = useRef<number | null>(null)
   const finalizeTimerRef = useRef<number | null>(null)
+  const isSleepingRef = useRef(false)
+  const isFullscreenAlertActiveRef = useRef(false)
+  const reportProgressRef = useRef(options.reportProgress ?? true)
+  const bootingRef = useRef(false)
+  // The cycle id of the last photograph that actually committed. A playlist whose cycle id no
+  // longer matches means a refresh dealt a fresh pass while we were dwelling.
+  const committedCycleIdRef = useRef('')
+  const progressFailureCountRef = useRef(0)
+  const needsReanchorRef = useRef(false)
+  const failedAssetAttemptsRef = useRef<Map<string, number>>(new Map())
+  const preloadCacheRef = useRef<Map<string, Promise<void>>>(new Map())
 
   useEffect(() => {
     playlistRef.current = playlist
@@ -101,6 +113,10 @@ export function useSlideshowEngine(callbacks: SlideshowCallbacks) {
   useEffect(() => {
     layersRef.current = layers
   }, [layers])
+
+  useEffect(() => {
+    reportProgressRef.current = options.reportProgress ?? true
+  }, [options.reportProgress])
 
   const clearTimers = useCallback(() => {
     if (advanceTimerRef.current !== null) {
@@ -113,33 +129,108 @@ export function useSlideshowEngine(callbacks: SlideshowCallbacks) {
     }
   }, [])
 
-  const transitionStyleVars = useMemo(
-    () => getTransitionStyleVars(configRef.current.transition_mode),
+  const preloadImageCached = useCallback((src: string): Promise<void> => {
+    const cached = preloadCacheRef.current.get(src)
+    if (cached) return cached
+
+    const promise = preloadImage(src).catch((caught: unknown) => {
+      preloadCacheRef.current.delete(src)
+      throw caught
+    })
+    preloadCacheRef.current.set(src, promise)
+    while (preloadCacheRef.current.size > MAX_PRELOAD_CACHE_ENTRIES) {
+      const oldest = preloadCacheRef.current.keys().next().value
+      if (oldest === undefined) break
+      preloadCacheRef.current.delete(oldest)
+    }
+    return promise
+  }, [])
+
+  const prefetchItem = useCallback(
+    (item: PlaylistItem | undefined) => {
+      if (!item?.display_url) return
+      void preloadImageCached(item.display_url).catch(() => undefined)
+    },
+    [preloadImageCached],
+  )
+
+  const recordAssetFailure = useCallback((item: PlaylistItem): number => {
+    const attempts = (failedAssetAttemptsRef.current.get(item.asset_id) ?? 0) + 1
+    failedAssetAttemptsRef.current.set(item.asset_id, attempts)
+    return attempts
+  }, [])
+
+  const reportCommittedAsset = useCallback(
+    (assetId: string, collectionId?: string | null, cycleId?: string | null) => {
+      if (!reportProgressRef.current) return
+      void reportPlaybackProgress(assetId, collectionId, cycleId).then((response) => {
+        if (response?.accepted) {
+          progressFailureCountRef.current = 0
+          return
+        }
+        progressFailureCountRef.current += 1
+        // One dropped report is absorbed by the server's look-ahead. Two in a row mean the client
+        // and the cursor have diverged, so the next advance re-anchors on the server's position.
+        if (progressFailureCountRef.current >= 2) {
+          needsReanchorRef.current = true
+        }
+      })
+    },
     [],
   )
-  const transitionDurationMs = useMemo(
-    () => getTransitionDurationMs(configRef.current),
-    [],
+
+  const scheduleAdvance = useCallback(
+    (delayMs: number) => {
+      clearTimers()
+      if (isSleepingRef.current || isFullscreenAlertActiveRef.current) return
+      advanceTimerRef.current = window.setTimeout(() => {
+        void advanceToNext()
+      }, Math.max(delayMs, 1000))
+    },
+    [clearTimers],
   )
 
   const transitionToItem = useCallback(
     async (nextIndex: number) => {
-      const items = playlistRef.current.items
-      const nextItem = items[nextIndex]
+      if (isSleepingRef.current || isFullscreenAlertActiveRef.current) return
+      if (bootingRef.current) return
       // Bail out without consuming anything: a skipped pick must not burn a position in the cycle.
       if (transitionRef.current) {
         scheduleAdvance(TRANSITION_RETRY_DELAY_MS)
         return
       }
+      const playlist = playlistRef.current
+      const nextItem = playlist.items[nextIndex]
       if (!nextItem) {
         scheduleAdvance(LOAD_RETRY_DELAY_MS)
         return
       }
 
+      // Capture the cycle and collection at transition start. A playlist refresh may land while
+      // the image is preloading; the committed photograph still belongs to this cycle.
+      const cycleId = playlist.playback_cycle_id
+      const collectionId = playlist.collection_id
+
       try {
-        await preloadImage(nextItem.display_url)
+        await preloadImageCached(nextItem.display_url)
       } catch {
+        if (isSleepingRef.current || isFullscreenAlertActiveRef.current) return
+        const attempts = recordAssetFailure(nextItem)
+        if (attempts >= MAX_ASSET_LOAD_ATTEMPTS) {
+          failedAssetAttemptsRef.current.delete(nextItem.asset_id)
+          // Consume the unreadable position so one file cannot block the rest of the collection.
+          reportCommittedAsset(nextItem.asset_id, collectionId, cycleId)
+          currentIndexRef.current = nextIndex
+          scheduleAdvance(TRANSITION_RETRY_DELAY_MS)
+          return
+        }
         scheduleAdvance(LOAD_RETRY_DELAY_MS)
+        return
+      }
+      failedAssetAttemptsRef.current.delete(nextItem.asset_id)
+      if (isSleepingRef.current || isFullscreenAlertActiveRef.current) return
+      if (transitionRef.current) {
+        scheduleAdvance(TRANSITION_RETRY_DELAY_MS)
         return
       }
 
@@ -170,16 +261,18 @@ export function useSlideshowEngine(callbacks: SlideshowCallbacks) {
 
       finalizeTimerRef.current = window.setTimeout(() => {
         activeLayerRef.current = incomingLayerIndex
-        currentIndexRef.current = nextIndex
+        // Resolve the committed item in the current playlist; a reconcile may have shifted it.
+        const currentPlaylist = playlistRef.current
+        const indexInCurrent = currentPlaylist.items.findIndex(
+          (item) => item.asset_id === nextItem.asset_id,
+        )
+        currentIndexRef.current = indexInCurrent >= 0 ? indexInCurrent : nextIndex
+        committedCycleIdRef.current = cycleId
         transitionRef.current = false
         // Commit first, then report: the server cursor only advances past photographs that made it
-        // on screen (ADR 0024). The cycle id lets the server drop this report if it has already
-        // rolled over to a fresh pass while we were animating.
-        void reportPlaybackProgress(
-          nextItem.asset_id,
-          playlistRef.current.collection_id,
-          playlistRef.current.playback_cycle_id,
-        )
+        // on screen (ADR 0024). The captured cycle id lets the server drop the report if it has
+        // already rolled over to a fresh pass while we were animating.
+        reportCommittedAsset(nextItem.asset_id, collectionId, cycleId)
 
         setLayers((current) =>
           current.map((layer, index) => {
@@ -188,32 +281,67 @@ export function useSlideshowEngine(callbacks: SlideshowCallbacks) {
           }),
         )
 
+        // Prefetch during the free dwell so the next transition starts on time.
+        const followingIndex =
+          (indexInCurrent >= 0 ? indexInCurrent : nextIndex) + 1
+        if (currentPlaylist.playback_cycle_id === cycleId) {
+          prefetchItem(currentPlaylist.items[followingIndex])
+        }
+
         scheduleAdvance(configRef.current.slideshow_interval_seconds * 1000)
       }, finalizeDelayMs)
     },
-    [],
-  )
-
-  const scheduleAdvance = useCallback(
-    (delayMs: number) => {
-      clearTimers()
-      if (isSleepingRef.current || isFullscreenAlertActiveRef.current) return
-      advanceTimerRef.current = window.setTimeout(() => {
-        void advanceToNext()
-      }, Math.max(delayMs, 1000))
-    },
-    [clearTimers],
+    [
+      prefetchItem,
+      preloadImageCached,
+      recordAssetFailure,
+      reportCommittedAsset,
+      scheduleAdvance,
+    ],
   )
 
   const advanceToNext = useCallback(async () => {
+    if (isSleepingRef.current || isFullscreenAlertActiveRef.current) return
+    // A boot owns the layers and schedules its own advance on success; don't race it.
+    if (bootingRef.current) return
     const intervalMs = configRef.current.slideshow_interval_seconds * 1000
-    if (playlistRef.current.items.length <= 1) {
+    const items = playlistRef.current.items
+    if (items.length === 0) {
+      scheduleAdvance(intervalMs)
+      return
+    }
+
+    if (needsReanchorRef.current) {
+      needsReanchorRef.current = false
+      progressFailureCountRef.current = 0
+      // Enough progress reports were rejected that the local index and the server cursor diverged.
+      // Re-fetch and resume from the server's position instead of drifting until the pass ends.
+      await callbacks.onCycleComplete()
+      const refreshed = playlistRef.current.items
+      if (refreshed.length === 0) {
+        scheduleAdvance(intervalMs)
+        return
+      }
+      await transitionToItem(clampIndex(playlistRef.current.playback_position, refreshed.length))
+      return
+    }
+
+    const committedCycleId = committedCycleIdRef.current
+    if (committedCycleId && playlistRef.current.playback_cycle_id !== committedCycleId) {
+      // A refresh dealt a new pass while we were dwelling. Anchor on the server cursor instead of
+      // continuing at the on-screen photo's index in the new permutation (which would skip the
+      // beginning of the fresh pass).
+      await transitionToItem(clampIndex(playlistRef.current.playback_position, items.length))
+      return
+    }
+
+    if (items.length <= 1) {
       scheduleAdvance(intervalMs)
       return
     }
 
     const nextIndex = currentIndexRef.current + 1
-    if (nextIndex < playlistRef.current.items.length) {
+    if (nextIndex < items.length) {
       await transitionToItem(nextIndex)
       return
     }
@@ -221,80 +349,114 @@ export function useSlideshowEngine(callbacks: SlideshowCallbacks) {
     // This pass is exhausted. The backend deals the next one, so never wrap locally or photographs
     // would repeat before a fresh cycle is served.
     await callbacks.onCycleComplete()
-    const items = playlistRef.current.items
-    if (items.length === 0) {
+    const nextItems = playlistRef.current.items
+    if (nextItems.length === 0) {
       scheduleAdvance(intervalMs)
       return
     }
-    await transitionToItem(clampIndex(playlistRef.current.playback_position, items.length))
+    await transitionToItem(clampIndex(playlistRef.current.playback_position, nextItems.length))
   }, [callbacks, scheduleAdvance, transitionToItem])
-
-  const isSleepingRef = useRef(false)
-  const isFullscreenAlertActiveRef = useRef(false)
 
   const bootPlaylist = useCallback(
     async (nextPlaylist: DisplayPlaylist, nextConfig: DisplayConfig) => {
-      // Resumable by design (ADR 0024): playback resumes at the server cursor instead of discarding
-      // a partially completed pass. Nothing here resets ordering state.
-      const firstIndex = clampIndex(nextPlaylist.playback_position, nextPlaylist.items.length)
-      const firstItem = nextPlaylist.items[firstIndex]
-
-      if (!firstItem) {
-        startedRef.current = false
-        transitionRef.current = false
-        clearTimers()
-        setLayers(INITIAL_LAYERS)
-        setError(null)
-        setLoading(false)
-        callbacks.onBootMessage({
-          kicker: 'SPF5000',
-          title: nextPlaylist.collection_name ? 'No images in this collection' : 'No images found',
-          detail: nextConfig.idle_message,
-          secondary: nextPlaylist.collection_name
-            ? `Selected collection: ${nextPlaylist.collection_name}.`
-            : 'Add photos from the admin UI to build the first playlist.',
-          tone: 'empty',
-        })
-        return
-      }
-
+      if (isSleepingRef.current || isFullscreenAlertActiveRef.current) return
+      if (bootingRef.current) return
+      bootingRef.current = true
+      clearTimers()
+      // A re-anchor supersedes any transition that was in flight when the current photo left the
+      // playlist; leaving `transitionRef` set would block the next advance forever.
+      transitionRef.current = false
       try {
-        callbacks.onBootMessage({
-          kicker: 'SPF5000',
-          title: 'Loading media',
-          detail: `Preloading "${firstItem.filename}" for the first transition-free frame.`,
-          secondary: nextPlaylist.collection_name
-            ? `Collection: ${nextPlaylist.collection_name}.`
-            : 'Preparing the default collection.',
-          tone: 'booting',
-          animateDots: true,
-        })
-        await preloadImage(firstItem.display_url)
-        activeLayerRef.current = 0
-        currentIndexRef.current = firstIndex
-        startedRef.current = true
-        transitionRef.current = false
-        void reportPlaybackProgress(
-          firstItem.asset_id,
-          nextPlaylist.collection_id,
-          nextPlaylist.playback_cycle_id,
-        )
-        setLayers([
-          { item: firstItem, stage: 'visible' },
-          { item: null, stage: 'hidden' },
-        ])
-        setLoading(false)
-        setError(null)
-        callbacks.onBootMessage({
-          kicker: 'SPF5000',
-          title: 'Ready',
-          detail: `Loaded ${nextPlaylist.items.length} photo${nextPlaylist.items.length === 1 ? '' : 's'} for playback.`,
-          secondary: 'Starting the slideshow now.',
-          tone: 'empty',
-        })
-        scheduleAdvance(nextConfig.slideshow_interval_seconds * 1000)
-      } catch (caught) {
-        const detail = caught instanceof Error ? caught.message : 'Unable to prepare slideshow.'
+        // Resumable by design (ADR 0024): playback resumes at the server cursor instead of
+        // discarding a partially completed pass. Nothing here resets ordering state.
+        const items = nextPlaylist.items
+        const firstIndex = clampIndex(nextPlaylist.playback_position, items.length)
+        const firstItem = items[firstIndex]
+
+        if (!firstItem) {
+          startedRef.current = false
+          transitionRef.current = false
+          committedCycleIdRef.current = ''
+          setLayers(INITIAL_LAYERS)
+          setError(null)
+          setLoading(false)
+          callbacks.onBootMessage({
+            kicker: 'SPF5000',
+            title: nextPlaylist.collection_name ? 'No images in this collection' : 'No images found',
+            detail: nextConfig.idle_message,
+            secondary: nextPlaylist.collection_name
+              ? `Selected collection: ${nextPlaylist.collection_name}.`
+              : 'Add photos from the admin UI to build the first playlist.',
+            tone: 'empty',
+          })
+          return
+        }
+
+        const maxAttempts = Math.min(items.length - firstIndex, MAX_BOOT_LOAD_ATTEMPTS)
+        let lastError: unknown = null
+        for (let offset = 0; offset < maxAttempts; offset += 1) {
+          const index = firstIndex + offset
+          const item = items[index]
+          if (!item) break
+          callbacks.onBootMessage({
+            kicker: 'SPF5000',
+            title: 'Loading media',
+            detail: `Preloading "${item.filename}" for the first transition-free frame.`,
+            secondary: nextPlaylist.collection_name
+              ? `Collection: ${nextPlaylist.collection_name}.`
+              : 'Preparing the default collection.',
+            tone: 'booting',
+            animateDots: true,
+          })
+          try {
+            await preloadImageCached(item.display_url)
+          } catch (caught) {
+            lastError = caught
+            failedAssetAttemptsRef.current.delete(item.asset_id)
+            // Consume the unreadable position so retrying it cannot block the rest of the pass.
+            reportCommittedAsset(
+              item.asset_id,
+              nextPlaylist.collection_id,
+              nextPlaylist.playback_cycle_id,
+            )
+            continue
+          }
+          failedAssetAttemptsRef.current.delete(item.asset_id)
+          if (isSleepingRef.current || isFullscreenAlertActiveRef.current) {
+            startedRef.current = false
+            return
+          }
+          activeLayerRef.current = 0
+          currentIndexRef.current = index
+          committedCycleIdRef.current = nextPlaylist.playback_cycle_id
+          startedRef.current = true
+          transitionRef.current = false
+          reportCommittedAsset(
+            item.asset_id,
+            nextPlaylist.collection_id,
+            nextPlaylist.playback_cycle_id,
+          )
+          setLayers([
+            { item, stage: 'visible' },
+            { item: null, stage: 'hidden' },
+          ])
+          setLoading(false)
+          setError(null)
+          callbacks.onBootMessage({
+            kicker: 'SPF5000',
+            title: 'Ready',
+            detail: `Loaded ${items.length} photo${items.length === 1 ? '' : 's'} for playback.`,
+            secondary: 'Starting the slideshow now.',
+            tone: 'empty',
+          })
+          prefetchItem(items[index + 1])
+          scheduleAdvance(nextConfig.slideshow_interval_seconds * 1000)
+          return
+        }
+
+        startedRef.current = false
+        setLayers(INITIAL_LAYERS)
+        const detail = lastError instanceof Error ? lastError.message : 'Unable to prepare slideshow.'
         setLoading(false)
         setError(detail)
         callbacks.onBootMessage({
@@ -304,9 +466,18 @@ export function useSlideshowEngine(callbacks: SlideshowCallbacks) {
           secondary: 'The display will try again on the next playlist refresh.',
           tone: 'error',
         })
+      } finally {
+        bootingRef.current = false
       }
     },
-    [callbacks, clearTimers, scheduleAdvance],
+    [
+      callbacks,
+      clearTimers,
+      prefetchItem,
+      preloadImageCached,
+      reportCommittedAsset,
+      scheduleAdvance,
+    ],
   )
 
   return {
@@ -332,8 +503,6 @@ export function useSlideshowEngine(callbacks: SlideshowCallbacks) {
     scheduleAdvance,
     advanceToNext,
     bootPlaylist,
-    transitionStyleVars,
-    transitionDurationMs,
   }
 }
 
@@ -347,49 +516,33 @@ function preloadImage(src: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const image = new Image()
     image.decoding = 'async'
+    let settled = false
+    let timeout = 0
+
+    function finish(caught?: unknown) {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timeout)
+      if (caught) {
+        reject(caught instanceof Error ? caught : new Error(String(caught)))
+      } else {
+        resolve()
+      }
+    }
+
+    timeout = window.setTimeout(() => {
+      finish(new Error(`Timed out loading image: ${src}`))
+    }, PRELOAD_TIMEOUT_MS)
+
     image.onload = () => {
       const decodePromise = typeof image.decode === 'function' ? image.decode() : Promise.resolve()
-      decodePromise.then(() => resolve()).catch(() => resolve())
+      // A decode failure means the photograph cannot be painted. Reject so the retry/skip budget
+      // applies instead of counting a blank frame as a displayed photo.
+      decodePromise.then(() => finish()).catch((caught: unknown) => finish(caught))
     }
-    image.onerror = () => reject(new Error(`Could not load image: ${src}`))
+    image.onerror = () => finish(new Error(`Could not load image: ${src}`))
     image.src = src
   })
-}
-
-function getTransitionStyleVars(mode: DisplayTransitionMode): TransitionStyleVars {
-  switch (mode) {
-    case 'slide-right-to-left':
-      return {
-        hiddenX: '-100%', hiddenY: '0%', hiddenOpacity: '1',
-        preppedX: '100%', preppedY: '0%', preppedOpacity: '1',
-        outgoingX: '-100%', outgoingY: '0%', outgoingOpacity: '1',
-      }
-    case 'slide-top-to-bottom':
-      return {
-        hiddenX: '0%', hiddenY: '100%', hiddenOpacity: '1',
-        preppedX: '0%', preppedY: '-100%', preppedOpacity: '1',
-        outgoingX: '0%', outgoingY: '100%', outgoingOpacity: '1',
-      }
-    case 'slide-bottom-to-top':
-      return {
-        hiddenX: '0%', hiddenY: '-100%', hiddenOpacity: '1',
-        preppedX: '0%', preppedY: '100%', preppedOpacity: '1',
-        outgoingX: '0%', outgoingY: '-100%', outgoingOpacity: '1',
-      }
-    case 'cut':
-      return {
-        hiddenX: '0%', hiddenY: '0%', hiddenOpacity: '0',
-        preppedX: '0%', preppedY: '0%', preppedOpacity: '0',
-        outgoingX: '0%', outgoingY: '0%', outgoingOpacity: '0',
-      }
-    case 'slide':
-    default:
-      return {
-        hiddenX: '100%', hiddenY: '0%', hiddenOpacity: '1',
-        preppedX: '-100%', preppedY: '0%', preppedOpacity: '1',
-        outgoingX: '100%', outgoingY: '0%', outgoingOpacity: '1',
-      }
-  }
 }
 
 function getTransitionDurationMs(config: Pick<DisplayConfig, 'transition_duration_ms' | 'transition_mode'>): number {

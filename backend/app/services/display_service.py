@@ -155,7 +155,15 @@ class DisplayService:
         updated_profile.shuffle_bag_enabled = refreshed_settings.shuffle_bag_enabled
         return updated_profile
 
-    def get_playlist(self, collection_id: str | None = None) -> DisplayPlaylist:
+    def get_playlist(
+        self, collection_id: str | None = None, *, preview: bool = False
+    ) -> DisplayPlaylist:
+        """Return the playlist in playback order.
+
+        ``preview`` serves an administrator's read-only view (``/display?preview=1``). A preview
+        never deals a cycle, never reconciles one into the database, and never persists the cursor,
+        so opening the preview cannot disturb the kiosk's pass (ADR 0026).
+        """
         profile = self.get_config()
         resolved_collection_id = collection_id or profile.selected_collection_id
         collection = (
@@ -174,6 +182,7 @@ class DisplayService:
             mode=mode,
             playback_key=playback_key,
             asset_ids=[asset.id for asset in assets],
+            persist=not preview,
         )
 
         playlist_revision = self._compute_playlist_revision(
@@ -184,11 +193,12 @@ class DisplayService:
             cycle=cycle,
         )
         cache_key = (playback_key, playlist_revision)
-        cached = self._get_cached_playlist(cache_key)
-        if cached is not None:
-            # The revision pins the cycle and the eligible id set, so a cache hit has the same item
-            # order; only the cursor moves between reads.
-            return replace(cached, playback_position=cycle.position)
+        if not preview:
+            cached = self._get_cached_playlist(cache_key)
+            if cached is not None:
+                # The revision pins the cycle and the eligible id set, so a cache hit has the same
+                # item order; only the cursor moves between reads.
+                return replace(cached, playback_position=cycle.position)
 
         assets_by_id = {asset.id: asset for asset in assets}
         items = []
@@ -223,7 +233,8 @@ class DisplayService:
             sleep_schedule=sleep_schedule,
             items=items,
         )
-        self._store_cached_playlist(cache_key, playlist)
+        if not preview:
+            self._store_cached_playlist(cache_key, playlist)
         return playlist
 
     def report_playback_position(
@@ -259,17 +270,27 @@ class DisplayService:
                 current_cycle_id=cycle.cycle_id,
             )
             return None
-        try:
-            index = cycle.order.index(asset_id)
-        except ValueError:
+        # Resolve the *next* occurrence at or after the cursor. `list.index()` would always return
+        # the first occurrence, which is wrong for `shuffle_random` cycles that intentionally
+        # contain duplicate asset ids: after the cursor passed the first occurrence, every later
+        # duplicate could never be reported and the pass would stall on its tail (ADR 0024).
+        index = next(
+            (
+                candidate
+                for candidate in range(cycle.position, len(cycle.order))
+                if cycle.order[candidate] == asset_id
+            ),
+            None,
+        )
+        if index is None:
+            if asset_id in cycle.order:
+                return None  # Already shown occurrence; the cursor has moved past it.
             LOGGER.debug(
                 "playback_progress_ignored_unknown_asset",
                 collection_key=playback_key,
                 asset_id=asset_id,
             )
             return None
-        if index < cycle.position:
-            return None  # Duplicate or replayed report; the cursor already moved past it.
         if index - cycle.position > PLAYBACK_PROGRESS_LOOKAHEAD:
             LOGGER.debug(
                 "playback_progress_ignored_ahead_of_cursor",
@@ -302,12 +323,18 @@ class DisplayService:
         return PLAYBACK_MODE_SHUFFLE_RANDOM
 
     def _resolve_playback_cycle(
-        self, *, mode: str, playback_key: str, asset_ids: list[str]
+        self,
+        *,
+        mode: str,
+        playback_key: str,
+        asset_ids: list[str],
+        persist: bool = True,
     ) -> PlaybackCycle:
         """Return the cycle to serve, reconciling it against the currently eligible assets.
 
         A partially completed pass is never discarded: removed photographs drop out and newly
-        eligible ones are inserted near the head of the remaining queue.
+        eligible ones are inserted near the head of the remaining queue. When ``persist`` is false
+        (read-only preview, ADR 0026) the reconciliation is computed in memory and never written.
         """
         if mode == PLAYBACK_MODE_SEQUENTIAL:
             return PlaybackCycle(
@@ -325,7 +352,20 @@ class DisplayService:
         eligible = list(dict.fromkeys(asset_ids))
         existing = self.playback_repo.get_cycle(playback_key)
         if existing is None or existing.mode != mode or not existing.order:
-            return self._deal_cycle(playback_key, mode, eligible)
+            # A mode switch still knows which photograph was last on screen, so avoid opening the
+            # replacement pass with it.
+            previous_last_shown: str | None = None
+            if existing is not None and existing.order and existing.position > 0:
+                previous_last_shown = existing.order[
+                    min(existing.position, len(existing.order)) - 1
+                ]
+            return self._deal_cycle(
+                playback_key,
+                mode,
+                eligible,
+                persist=persist,
+                last_shown=previous_last_shown,
+            )
 
         eligible_set = set(eligible)
         position = min(existing.position, len(existing.order))
@@ -336,44 +376,87 @@ class DisplayService:
         known = set(existing.order)
         fresh = [asset_id for asset_id in eligible if asset_id not in known]
 
-        if not remaining and not fresh:
-            # The whole pass has been shown: deal the next one.
-            return self._deal_cycle(playback_key, mode, eligible)
+        if not remaining and (not fresh or mode == PLAYBACK_MODE_SHUFFLE_RANDOM):
+            # The whole pass has been shown: deal the next one. A shuffle_random order samples with
+            # replacement, so "fresh" is not a meaningful end-of-pass signal for that mode; reaching
+            # the end of the order is.
+            if not persist:
+                # Read-only preview loops the current order instead of dealing (and persisting)
+                # a fresh pass behind the kiosk's back.
+                return PlaybackCycle(
+                    collection_key=playback_key,
+                    mode=mode,
+                    cycle_id=existing.cycle_id,
+                    order=list(existing.order),
+                    position=0,
+                )
+            return self._deal_cycle(
+                playback_key,
+                mode,
+                eligible,
+                last_shown=shown[-1] if shown else None,
+            )
 
-        if fresh:
+        if fresh and mode != PLAYBACK_MODE_SHUFFLE_RANDOM:
+            # A bag order is a permutation of every eligible photograph, so anything missing is
+            # genuinely new and should surface early. A shuffle_random order samples *with
+            # replacement*, so eligible photographs can be absent by design; treating them as fresh
+            # would rewrite the pass on every read.
             head = max(NEW_ASSET_HEAD_MIN_SLOTS, len(remaining) // NEW_ASSET_HEAD_FRACTION)
             for asset_id in fresh:
-                remaining.insert(random.randint(0, min(head, len(remaining))), asset_id)
+                # Insert *after* the immediate next photo when the queue is non-empty. A playlist
+                # refresh can arrive while that photo is mid-transition; inserting in front of it
+                # would let its progress report mark the fresh asset as shown without displaying it.
+                lower = 1 if remaining else 0
+                upper = min(head, len(remaining))
+                offset = random.randint(lower, upper) if upper >= lower else upper
+                remaining.insert(offset, asset_id)
 
         order = shown + remaining
         if order == existing.order and position == existing.position:
             return existing
-        return self.playback_repo.save_cycle(
-            PlaybackCycle(
-                collection_key=playback_key,
-                mode=mode,
-                cycle_id=existing.cycle_id,
-                order=order,
-                position=len(shown),
-            )
+        cycle = PlaybackCycle(
+            collection_key=playback_key,
+            mode=mode,
+            cycle_id=existing.cycle_id,
+            order=order,
+            position=len(shown),
         )
+        return self.playback_repo.save_cycle(cycle) if persist else cycle
 
-    def _deal_cycle(self, playback_key: str, mode: str, asset_ids: list[str]) -> PlaybackCycle:
+    def _deal_cycle(
+        self,
+        playback_key: str,
+        mode: str,
+        asset_ids: list[str],
+        *,
+        persist: bool = True,
+        last_shown: str | None = None,
+    ) -> PlaybackCycle:
         if mode == PLAYBACK_MODE_SHUFFLE_RANDOM:
             # Bag disabled by the administrator: sample with replacement so repeats within a pass
             # are expected, which is the behaviour the setting's off state promises.
             order = random.choices(asset_ids, k=len(asset_ids))
         else:
             order = random.sample(asset_ids, k=len(asset_ids))
-        return self.playback_repo.save_cycle(
-            PlaybackCycle(
-                collection_key=playback_key,
-                mode=mode,
-                cycle_id=uuid4().hex,
-                order=order,
-                position=0,
-            )
+        if last_shown is not None and len(order) > 1 and order[0] == last_shown:
+            # Never open a new pass with the photograph that just closed the previous one. The
+            # same photo sliding in after itself reads as a frozen frame rather than a new pass.
+            swap_candidates = [
+                index for index in range(1, len(order)) if order[index] != last_shown
+            ]
+            if not swap_candidates:
+                swap_candidates = list(range(1, len(order)))
+            swap_index = random.choice(swap_candidates)
+            order[0], order[swap_index] = order[swap_index], order[0]
+        cycle = PlaybackCycle(
+            collection_key=playback_key,
+            mode=mode,
+            cycle_id=uuid4().hex,
+            order=order,
+            position=0,
         )
+        return self.playback_repo.save_cycle(cycle) if persist else cycle
 
     def refresh_playlist_cache(self) -> str:
         global _PLAYLIST_CACHE_INVALIDATED_AT

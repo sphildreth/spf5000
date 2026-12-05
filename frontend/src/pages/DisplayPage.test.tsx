@@ -103,9 +103,9 @@ function displayAlerts(): DisplayAlerts {
   }
 }
 
-function renderDisplayPage() {
+function renderDisplayPage(entry = '/display') {
   return render(
-    <MemoryRouter initialEntries={['/display']}>
+    <MemoryRouter initialEntries={[entry]}>
       <Routes>
         <Route path="/display" element={<DisplayPage />} />
       </Routes>
@@ -147,6 +147,15 @@ describe('DisplayPage', () => {
 
     await waitFor(() => {
       expect(getDisplayPlaylist).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it('requests a read-only playlist and marks the preview surface', async () => {
+    renderDisplayPage('/display?preview=1')
+
+    expect(await screen.findByText(/read-only preview/i)).toBeInTheDocument()
+    await waitFor(() => {
+      expect(getDisplayPlaylist).toHaveBeenCalledWith(true)
     })
   })
 })

@@ -50,6 +50,10 @@ const OVERLAY_REFRESH_SECONDS = 30
 
 export function DisplayPage() {
   const location = useLocation()
+  const isPreview = useMemo(
+    () => new URLSearchParams(location.search).get('preview') === '1',
+    [location.search],
+  )
   const [config, setConfig] = useState<DisplayConfig>(getDefaultDisplayConfig())
   const [bootMessage, setBootMessage] = useState<BootScreenMessage>(INITIAL_BOOT_MESSAGE)
   const [viewportAspectRatio, setViewportAspectRatio] = useState(() => getViewportAspectRatio())
@@ -87,10 +91,12 @@ export function DisplayPage() {
     startedRef,
     transitionRef,
     advanceTimerRef,
+    isSleepingRef,
+    isFullscreenAlertActiveRef,
     clearTimers,
     scheduleAdvance,
     bootPlaylist,
-  } = useSlideshowEngine(slideshowCallbacks)
+  } = useSlideshowEngine(slideshowCallbacks, { reportProgress: !isPreview })
   const {
     weather,
     alerts,
@@ -105,6 +111,7 @@ export function DisplayPage() {
   const onSleepRef = useRef<(() => void) | null>(null)
 
   onWakeRef.current = () => {
+    isSleepingRef.current = false
     if (startedRef.current) {
       scheduleAdvance(configRef.current.slideshow_interval_seconds * 1000)
     } else if (playlistRef.current.items.length > 0) {
@@ -113,6 +120,9 @@ export function DisplayPage() {
   }
 
   onSleepRef.current = () => {
+    // Pause is state the engine must see, not just a cleared timer: the periodic playlist refresh
+    // would otherwise schedule the next advance during quiet hours and consume photos unseen.
+    isSleepingRef.current = true
     clearTimers()
     transitionRef.current = false
   }
@@ -197,7 +207,10 @@ export function DisplayPage() {
   }, [])
 
   const syncDisplayData = useCallback(
-    async (initial = false) => {
+    async (
+      initial = false,
+      options: { bootOnMissingCurrent?: boolean } = {},
+    ) => {
       try {
         if (initial) {
           setLoading(true)
@@ -212,7 +225,7 @@ export function DisplayPage() {
         }
 
         const [playlistResult, weatherResult, alertsResult] = await Promise.allSettled([
-          getDisplayPlaylist(),
+          getDisplayPlaylist(isPreview),
           getDisplayWeather(),
           getDisplayAlerts(),
         ])
@@ -244,8 +257,32 @@ export function DisplayPage() {
         updateSleepState(nextPlaylist.sleep_schedule)
 
         const currentIndex = currentItemId ? nextPlaylist.items.findIndex((item) => item.asset_id === currentItemId) : -1
+        const paused = isSleepingRef.current || isFullscreenAlertActiveRef.current
+
+        if (paused) {
+          // Quiet hours and fullscreen alerts freeze the slideshow. Keep the refreshed playlist and
+          // schedule in memory, but never preload, commit, or report a slide while covered.
+          if (currentIndex === -1) {
+            // The visible photo left the playlist; re-boot from the server cursor on wake.
+            startedRef.current = false
+          } else {
+            // Library edits can renumber the on-screen photo while playback is paused; keep the
+            // local index aligned with the refreshed order so waking does not skip or repeat.
+            currentIndexRef.current = currentIndex
+          }
+          setError(null)
+          setLoading(false)
+          return
+        }
 
         if (!startedRef.current || currentIndex === -1) {
+          if (currentIndex === -1 && options.bootOnMissingCurrent === false) {
+            // The cycle-complete caller transitions to `playback_position` itself; booting here
+            // would show the same photograph twice.
+            setError(null)
+            setLoading(false)
+            return
+          }
           await bootPlaylist(nextPlaylist, nextConfig)
           return
         }
@@ -279,6 +316,9 @@ export function DisplayPage() {
       bootPlaylist,
       configRef,
       currentIndexRef,
+      isFullscreenAlertActiveRef,
+      isPreview,
+      isSleepingRef,
       layersRef,
       playlistRef,
       scheduleAdvance,
@@ -293,9 +333,10 @@ export function DisplayPage() {
   )
 
   // The backend deals a new cycle once the current one is exhausted, so the engine asks for a fresh
-  // playlist at that boundary rather than wrapping locally.
+  // playlist at that boundary rather than wrapping locally. The engine transitions to
+  // `playback_position` itself, so a missing current item must not trigger a second boot here.
   onCycleCompleteRef.current = async () => {
-    await syncDisplayData(false)
+    await syncDisplayData(false, { bootOnMissingCurrent: false })
   }
 
   useEffect(() => {
@@ -410,6 +451,11 @@ export function DisplayPage() {
       activeRepeatAlertIdRef.current = dominant.id
       nextFullscreenRepeatAtRef.current = null
       clearAlertTimers()
+      // Set the pause state immediately; an already-scheduled slide timer must not fire between
+      // this state update and the effect that clears it.
+      isFullscreenAlertActiveRef.current = true
+      clearTimers()
+      transitionRef.current = false
       setIsFullscreenAlertActive(true)
       return
     }
@@ -429,12 +475,55 @@ export function DisplayPage() {
     }
 
     nextFullscreenRepeatAtRef.current = now + alerts.presentation.repeat_interval_minutes * 60 * 1000
+    isFullscreenAlertActiveRef.current = true
+    clearTimers()
+    transitionRef.current = false
     setIsFullscreenAlertActive(true)
     clearAlertTimers()
     fullscreenAlertTimerRef.current = window.setTimeout(() => {
       setIsFullscreenAlertActive(false)
     }, Math.max(alerts.presentation.repeat_display_seconds, 5) * 1000)
-  }, [alerts, clearAlertTimers, isSleeping, showBootDemo, isFullscreenAlertActive])
+  }, [
+    alerts,
+    clearAlertTimers,
+    clearTimers,
+    isFullscreenAlertActive,
+    isFullscreenAlertActiveRef,
+    isSleeping,
+    showBootDemo,
+    transitionRef,
+  ])
+
+  // A fullscreen alert pauses the slideshow instead of letting it advance behind the overlay
+  // (SPEC). Clear the pending timer on entry and resume a normal dwell when it ends.
+  useEffect(() => {
+    if (showBootDemo) return
+
+    isFullscreenAlertActiveRef.current = isFullscreenAlertActive
+    if (isFullscreenAlertActive) {
+      clearTimers()
+      transitionRef.current = false
+      return
+    }
+    if (isSleepingRef.current) return
+    if (startedRef.current) {
+      scheduleAdvance(configRef.current.slideshow_interval_seconds * 1000)
+    } else if (playlistRef.current.items.length > 0) {
+      void bootPlaylist(playlistRef.current, configRef.current)
+    }
+  }, [
+    bootPlaylist,
+    clearTimers,
+    configRef,
+    isFullscreenAlertActive,
+    isFullscreenAlertActiveRef,
+    isSleepingRef,
+    playlistRef,
+    scheduleAdvance,
+    showBootDemo,
+    startedRef,
+    transitionRef,
+  ])
 
   const showIdle = playlist.items.length === 0 || !layers.some((layer) => layer.item)
   const bootOverlayVisible = Boolean((showIdle || demoMessage || (error && !layers.some((layer) => layer.item))) && !isSleeping)
@@ -519,6 +608,9 @@ export function DisplayPage() {
 
         {!isSleeping && isFullscreenAlertActive ? <WeatherAlertOverlay alerts={alerts} fullscreenActive /> : null}
         {isSleeping ? <div className="display-sleep-overlay" aria-hidden="true" /> : null}
+        {isPreview ? (
+          <div className="display-preview-badge">Read-only preview</div>
+        ) : null}
       </div>
     </main>
   )

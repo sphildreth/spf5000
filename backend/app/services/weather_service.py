@@ -21,7 +21,7 @@ from app.models.weather import (
 from app.repositories.base import utc_now
 from app.repositories.weather_repository import WeatherRepository
 from app.weather.errors import WeatherConfigurationError, WeatherError
-from app.weather.policies import resolve_active_alerts, select_dominant_alert
+from app.weather.policies import resolve_active_alerts
 from app.weather.providers.base import WeatherProvider
 from app.weather.providers.nws import NWSWeatherProvider, alert_is_active
 

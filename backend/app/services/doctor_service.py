@@ -8,7 +8,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.core.config import settings
 from app.db.connection import (
@@ -18,12 +18,10 @@ from app.db.connection import (
     is_null_connection,
 )
 from app.db.recovery import database_paths
-from app.models.weather import WeatherProviderState
 from app.repositories.admin_repository import AdminRepository
 from app.repositories.asset_repository import AssetRepository
 from app.repositories.collection_repository import CollectionRepository
 from app.repositories.source_repository import SourceRepository
-from app.repositories.weather_repository import WeatherRepository
 from app.schemas.doctor import (
     DoctorResponse,
     HealthCheck,
@@ -32,6 +30,9 @@ from app.schemas.doctor import (
 )
 from app.services.log_service import LogService
 from app.services.weather_service import WeatherService
+
+if TYPE_CHECKING:
+    from fastapi import FastAPI
 
 
 def _get_package_version(package_name: str) -> str | None:
@@ -721,14 +722,12 @@ class ProviderDoctorChecks:
                 health = provider.health_check(source.import_path or "")
 
             is_healthy = health.get("ok", health.get("available", False))
-            is_configured = health.get("configured", True)
-
             if not source.enabled:
                 return HealthCheck(
                     id=f"source_{source.id}",
                     title=f"Source: {source.name}",
                     severity=HealthSeverity.INFO,
-                    summary=f"Source is disabled.",
+                    summary="Source is disabled.",
                 )
 
             if not is_healthy:
@@ -744,7 +743,7 @@ class ProviderDoctorChecks:
                 id=f"source_{source.id}",
                 title=f"Source: {source.name}",
                 severity=HealthSeverity.OK,
-                summary=f"Source is healthy.",
+                summary="Source is healthy.",
                 details=f"Type: {provider_type}, Path: {source.import_path}",
             )
 

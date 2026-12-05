@@ -126,7 +126,7 @@ def test_backup_archive_empty_rejected(tmp_path: Path) -> None:
     service = BackupService()
 
     buffer = io.BytesIO()
-    with ZipFile(buffer, "w") as zf:
+    with ZipFile(buffer, "w"):
         pass
     buffer.seek(0)
 

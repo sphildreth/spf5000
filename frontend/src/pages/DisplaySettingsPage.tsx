@@ -208,12 +208,22 @@ export function DisplaySettingsPage() {
             <button type="button" className="button button--ghost" onClick={() => void reload()}>
               Reload
             </button>
-            <a href="/display" className="button button--ghost">
-              Open display
+            <a
+              href="/display?preview=1"
+              className="button button--ghost"
+              title="Read-only preview: does not advance or persist the frame's playback"
+            >
+              Preview display
             </a>
           </div>
         }
       />
+
+      <p className="card-muted">
+        “Preview display” opens the current pass in a read-only tab. It never deals a new cycle or
+        advances the server-owned playback cursor, so previewing does not move the kiosk's place in
+        the slideshow. Only the kiosk at <code>/display</code> should be the active writer.
+      </p>
 
       {loading ? <StatusNotice variant="loading" title="Loading display settings…" /> : null}
       {error ? <StatusNotice variant="error" title="Could not load display settings" detail={error} /> : null}

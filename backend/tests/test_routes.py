@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 from io import BytesIO
-from pathlib import Path
 
 from PIL import Image
-import pytest
 from fastapi.testclient import TestClient
 
 
@@ -26,8 +24,6 @@ def test_get_single_asset_by_id(test_client: TestClient) -> None:
         files=[("files", _image_upload("test.jpg", (255, 128, 0)))],
     )
     assert upload_response.status_code == 201
-    asset_id = upload_response.json()["imported_count"]
-
     assets = test_client.get("/api/assets").json()
     assert len(assets) >= 1
     asset = assets[0]
@@ -204,7 +200,7 @@ def test_update_collection_not_found(test_client: TestClient) -> None:
 def test_weather_refresh_when_disabled(test_client: TestClient) -> None:
     """POST /api/weather/refresh returns 400 when weather is disabled."""
     from app.repositories.weather_repository import WeatherRepository
-    from app.models.weather import WeatherLocation, WeatherSettings
+    from app.models.weather import WeatherLocation
 
     repo = WeatherRepository()
     settings = repo.get_settings()

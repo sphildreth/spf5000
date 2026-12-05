@@ -8,7 +8,6 @@ Uses the watchdog library for efficient file system monitoring.
 from __future__ import annotations
 
 import threading
-import time
 from pathlib import Path
 from typing import Callable
 
@@ -16,9 +15,6 @@ import structlog
 from watchdog.observers import Observer
 from watchdog.events import (
     FileSystemEventHandler,
-    FileCreatedEvent,
-    FileModifiedEvent,
-    FileMovedEvent,
 )
 
 from app.core.config import settings

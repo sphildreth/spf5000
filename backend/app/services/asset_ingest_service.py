@@ -7,6 +7,7 @@ import math
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import decentdb  # type: ignore[attr-defined, no-redef]
 from PIL import Image, ImageOps
@@ -18,6 +19,9 @@ from app.repositories.asset_repository import AssetRepository
 from app.repositories.base import json_dumps, utc_now
 from app.repositories.settings_repository import SettingsRepository
 from app.services.background_service import derive_background_meta
+
+if TYPE_CHECKING:
+    from app.services.collection_service import CollectionService
 
 LOGGER = structlog.get_logger(__name__)
 
@@ -127,6 +131,13 @@ class AssetIngestService:
             width, height = normalized.size
             image_format = original_image.format or normalized.format or "JPEG"
             mime_type = Image.MIME.get(image_format, "image/jpeg")
+            # Preserve the source colour profile on the RGB derivatives. Without it a Display P3
+            # or AdobeRGB photograph is reinterpreted as sRGB by the kiosk and shifts colour.
+            source_icc_profile = (
+                original_image.info.get("icc_profile")
+                if original_image.mode in {"RGB", "RGBA", "P"}
+                else None
+            )
             complete_metadata = {
                 "format": image_format,
                 "mode": normalized.mode,
@@ -140,6 +151,7 @@ class AssetIngestService:
                 kind="thumbnail",
                 max_width=device_settings.thumbnail_max_size,
                 max_height=device_settings.thumbnail_max_size,
+                icc_profile=source_icc_profile,
             )
             display_variant = self._generate_variant(
                 normalized,
@@ -147,6 +159,8 @@ class AssetIngestService:
                 kind="display",
                 max_width=device_settings.display_variant_width,
                 max_height=device_settings.display_variant_height,
+                fit_mode=device_settings.fit_mode,
+                icc_profile=source_icc_profile,
             )
             background_metadata = self._derive_background_metadata(display_variant)
             if background_metadata is not None:
@@ -191,6 +205,8 @@ class AssetIngestService:
         kind: str,
         max_width: int,
         max_height: int,
+        fit_mode: str = "contain",
+        icc_profile: bytes | None = None,
     ) -> AssetVariant:
         target_dir = (
             settings.thumbnails_dir
@@ -206,16 +222,26 @@ class AssetIngestService:
         try:
             if kind == "display":
                 working = self._resize_display_variant(
-                    image, max_width=max_width, max_height=max_height
+                    image,
+                    max_width=max_width,
+                    max_height=max_height,
+                    fit_mode=fit_mode,
                 )
             else:
                 working = image.copy()
                 working.thumbnail((max_width, max_height), Image.Resampling.LANCZOS)
 
             rendered = self._to_rgb(working)
-            rendered.save(
-                destination, format="JPEG", quality=settings.jpeg_quality, optimize=True
-            )
+            save_kwargs: dict[str, object] = {
+                "format": "JPEG",
+                "quality": settings.jpeg_quality,
+                "optimize": True,
+            }
+            # JPEG APP2 segments cap an embedded profile at 64 KiB; skip anything larger rather
+            # than failing the whole import for an exotic profile.
+            if icc_profile and len(icc_profile) <= 65533:
+                save_kwargs["icc_profile"] = icc_profile
+            rendered.save(destination, **save_kwargs)
             width, height = rendered.size
         finally:
             if rendered is not None and rendered is not working:
@@ -268,13 +294,20 @@ class AssetIngestService:
 
     @staticmethod
     def _resize_display_variant(
-        image: Image.Image, *, max_width: int, max_height: int
+        image: Image.Image, *, max_width: int, max_height: int, fit_mode: str = "contain"
     ) -> Image.Image:
         width, height = image.size
         if width <= 0 or height <= 0:
             return image.copy()
 
-        scale = min(1.0, max(max_width / width, max_height / height))
+        if fit_mode == "cover":
+            # Cover needs enough pixels to fill the frame for either aspect: scale by the larger
+            # ratio and crop in the browser.
+            scale = min(1.0, max(max_width / width, max_height / height))
+        else:
+            # Contain fits inside the frame. Sizing the derivative for contain avoids decoding a
+            # 1920x2560 portrait for an 810x1080 rendered region on the default Pi display.
+            scale = min(1.0, min(max_width / width, max_height / height))
         if scale >= 1.0:
             return image.copy()
 

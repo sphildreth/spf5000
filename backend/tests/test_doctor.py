@@ -3,7 +3,6 @@ from __future__ import annotations
 import os
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Generator
 
 import pytest
 from fastapi.testclient import TestClient
@@ -19,15 +18,10 @@ from app.schemas.doctor import (
 )
 from app.services.doctor_service import (
     ApplicationDoctorChecks,
-    AuthDoctorChecks,
-    BackupDoctorChecks,
     DatabaseDoctorChecks,
     DisplayDoctorChecks,
     DoctorService,
-    MediaDoctorChecks,
-    ProviderDoctorChecks,
     StorageDoctorChecks,
-    WeatherDoctorChecks,
 )
 
 

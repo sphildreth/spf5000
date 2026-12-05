@@ -114,7 +114,11 @@ backend/data/
 
 - imported originals are copied into managed storage
 - display playback uses generated display derivatives rather than full originals
+- display derivatives are sized for the configured `fit_mode` at import time: `contain` fits inside the derivative box, while `cover` provides enough pixels to fill it; changing the fit mode applies to future imports
+- the source ICC profile is preserved on RGB derivatives so wide-gamut photographs do not shift colour on the kiosk
 - admin pages use generated thumbnail derivatives
+- `display` and `thumbnail` variants are public because `/display` is public; `original` requires an admin session
+- variant URLs are keyed by the source checksum and are served with a bounded long-lived cache policy (`max-age=3600`), then revalidated
 - deterministic filenames/paths are derived from asset metadata and checksums
 - admin backup/restore workflows may create temporary files under `staging/backup-restore/` and `staging/exports/`
 
@@ -366,10 +370,16 @@ Ordering is owned by the backend and persisted in `display_playback_state`; the 
 - `shuffle_enabled` without `shuffle_bag_enabled`: random selection with replacement, so repeats within a cycle are permitted
 - not `shuffle_enabled`: `imported_at desc`, wrapped at the end
 - a cycle rolls over when `position` reaches the end of `order`; reads perform the rollover and persist it, so the client never decides when a cycle ends
-- changes to the eligible set are reconciled into the persisted cycle instead of dealing a new one: ineligible identifiers are dropped, already-shown identifiers stay behind the cursor, and newly eligible identifiers are inserted within the first tenth of the remaining queue (floor of ten slots) so new photographs surface within minutes rather than after a full cycle
+- changes to the eligible set are reconciled into the persisted cycle instead of dealing a new one: ineligible identifiers are dropped, already-shown identifiers stay behind the cursor, and newly eligible identifiers are inserted within the first tenth of the remaining queue (floor of ten slots) so new photographs surface within minutes rather than after a full cycle; this insertion applies to `shuffle_bag` passes, because a `shuffle_random` order samples with replacement and absent identifiers are not newly eligible
 - `POST /api/display/playlist/progress` advances `position` past a reported `asset_id`; it is idempotent and never moves the cursor backwards within a cycle
-- the display reports progress after a transition commits, so a photograph that failed to load or a superseded transition consumes no position; a failed report costs at most one repeated photograph on the next resume
+- the cursor resolves the next occurrence at or after the current position, so duplicate ids in `shuffle_random` orders are reportable instead of pinning the cursor to the first occurrence
+- the display reports progress after a transition commits, so a photograph that failed to load or a superseded transition consumes no position
+- a single dropped report is absorbed by `PLAYBACK_PROGRESS_LOOKAHEAD`; after two consecutive rejected or failed reports the display re-fetches and resumes from the server's `playback_position` instead of drifting until the pass ends
+- a newly dealt pass never opens with the photograph that closed the previous pass
+- `GET /api/display/playlist?preview=1` serves the current pass read-only: it never deals, reconciles, or persists playback state, and the preview client never sends progress reports (ADR 0026)
+- the supported runtime has one writer: the kiosk at `/display`. The admin "Preview display" link is read-only; two simultaneous plain `/display` clients are unsupported
 - `cycle_id` participates in the playlist cache key and in the playlist revision, and `playback_position` is read live and overlaid on a cache hit, so a rollover cannot be served from a stale entry
+- the playlist cache is a small revision-keyed LRU (four entries) rather than a time-based cache; the cycle id, order hash, and eligible-set revision pin each entry
 - switching ordering policy deals a new cycle instead of resuming one dealt for a different mode
 - both endpoints are public, consistent with the public `/display` runtime and ADR 0009
 - `shuffle_bag_enabled` defaults to enabled consistently across settings storage, backend schemas, and API clients
@@ -477,7 +487,7 @@ Limits can be disabled with `SPF5000_RATE_LIMIT=false`, and `X-Forwarded-For` is
 - `GET /api/assets` (authenticated admin)
 - `GET /api/assets/{asset_id}` (authenticated admin)
 - `POST /api/assets/upload` (authenticated admin)
-- `GET /api/assets/{asset_id}/variants/{kind}`
+- `GET /api/assets/{asset_id}/variants/{kind}` — `display` and `thumbnail` are public; `original` requires an authenticated admin session
 
 ### Backup and export
 
@@ -497,6 +507,7 @@ Limits can be disabled with `SPF5000_RATE_LIMIT=false`, and `X-Forwarded-For` is
 - `GET /api/display/config` (authenticated admin)
 - `PUT /api/display/config` (authenticated admin)
 - `GET /api/display/playlist`
+- `GET /api/display/playlist?preview=1` (read-only preview)
 - `POST /api/display/playlist/progress`
 - `GET /api/display/weather`
 - `GET /api/display/alerts`
@@ -596,6 +607,14 @@ curl -X POST http://localhost:8000/api/assets/upload \
 ```bash
 curl http://localhost:8000/api/display/playlist
 ```
+
+#### Get a read-only preview (public)
+```bash
+curl 'http://localhost:8000/api/display/playlist?preview=1'
+```
+A preview never deals a cycle, reconciles the eligible set, or persists the cursor. Use it for the
+admin "Preview display" link; only the kiosk should use the plain playlist and progress endpoints as
+a writer (ADR 0026).
 
 #### Report playback progress (public)
 ```bash
