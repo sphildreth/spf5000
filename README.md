@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <img alt="Release 1.1.0" src="https://img.shields.io/badge/release-1.1.0-2563eb?style=flat-square" />
+  <img alt="Version 1.2.0" src="https://img.shields.io/badge/version-1.2.0-2563eb?style=flat-square" />
   <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white" />
   <img alt="React 19 + Vite" src="https://img.shields.io/badge/react-19%20%2B%20vite-61DAFB?style=flat-square&logo=react&logoColor=111827" />
   <img alt="Raspberry Pi kiosk runtime" src="https://img.shields.io/badge/raspberry%20pi-kiosk%20runtime-C51A4A?style=flat-square&logo=raspberrypi&logoColor=white" />
@@ -355,6 +355,17 @@ Tests must pass on the first attempt; Vitest therefore runs without retries. Pas
 `.github/workflows/ci.yml` runs the same gates: whitespace/parse checks and the frontend suite
 always, with the backend and Playwright jobs activating once the repository defines
 `DECENTDB_ARTIFACT_URL` (DecentDB is not published to PyPI — see *Prerequisites*).
+
+### Versioning
+
+`VERSION` is the single source of truth. The backend loads and validates it at import time and
+reports it through `/api/health`, `/api/status`, and the Doctor page. When bumping, keep
+`backend/pyproject.toml`, `frontend/package.json` plus `frontend/package-lock.json`, the README
+badge, and the checked-in `backend/spf5000_backend.egg-info/PKG-INFO` in sync;
+`backend/tests/test_version.py` enforces those sources. Use Semantic Versioning and record
+user-visible changes in `CHANGELOG.md` under Keep a Changelog. Release tagging (`vX.Y.Z`) and
+GitHub releases remain a maintainer step. Theme `version` fields are theme-schema versions and
+must not be bumped with the application.
 
 ### Production frontend serving
 

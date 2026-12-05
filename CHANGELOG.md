@@ -5,11 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 1.1.0 - [Unreleased] [WIP]
+## [Unreleased]
+
+## [1.2.0] - 2026-12-05
 
 ### Added
 
-- Per-collection storage paths allowing each collection to have its own storage subdirectory under `storage/originals/`. Collections can use a custom path or default to `originals/{collection_id}/`. The admin UI now displays and allows editing of storage paths per collection.
+- Added a read-only `/display?preview=1` mode and changed the admin "Preview display" link to it, so previewing cannot move the kiosk's playback cursor (ADR 0026).
 
 ### Fixed
 
@@ -22,7 +24,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The next photograph is prefetched during the dwell so transitions start on time.
 - Display derivatives now follow the configured `fit_mode` (`contain` fits the derivative box instead of always sizing for a cover crop), preserve the source ICC profile, and are served with a bounded long-lived cache policy and an inline disposition.
 - Full-resolution `original` variants now require an admin session; display and thumbnail variants remain public for the display runtime.
-- Added a read-only `/display?preview=1` mode and changed the admin "Preview display" link to it, so previewing cannot move the kiosk's playback cursor (ADR 0026).
 
 ### Changed
 
@@ -31,6 +32,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - TypeScript 7 required removing the removed `baseUrl` and `ignoreDeprecations` options and using `@testing-library/jest-dom/vitest` for matcher types.
 - CI now uses the current GitHub Action majors (`checkout@v7`, `setup-node@v7`, `setup-python@v7`), installs the Rich precheck helper in the frontend job, and runs the Ruff lint gate in the backend job.
 - `scripts/do-prechecks.py` now strips `NO_COLOR` from child processes before forcing colour, and the Playwright config does the same, so Node no longer emits a warning that the build gate treated as a failure.
+
+## [1.1.0] - 2026-11-13
+
+### Added
+
+- Per-collection storage paths allowing each collection to have its own storage subdirectory under `storage/originals/`. Collections can use a custom path or default to `originals/{collection_id}/`. The admin UI now displays and allows editing of storage paths per collection.
+
+### Changed
+
 - Updated SPF5000's documented DecentDB baseline to `v2.0.1+` for the latest features and improvements, while keeping the Pi installer on the default `DECENTDB_RELEASE_TAG=latest` behavior.
 - Added size-aware DecentDB WAL maintenance so the backend checks logical WAL growth every few minutes and checkpoints once it reaches the configured threshold.
 - Added Doctor visibility for oversized DecentDB WAL usage so support snapshots flag checkpoint drift without warning on normal 64 MiB WAL preallocation.
@@ -61,5 +71,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Added single-admin bootstrap and session-cookie authentication for admin routes while keeping `/display` publicly accessible.
 
-[Unreleased]: https://github.com/sphildreth/spf5000/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/sphildreth/spf5000/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/sphildreth/spf5000/releases/tag/v1.2.0
+[1.1.0]: https://github.com/sphildreth/spf5000/releases/tag/v1.1.0
 [1.0.0]: https://github.com/sphildreth/spf5000/releases/tag/v1.0.0

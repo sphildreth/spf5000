@@ -111,4 +111,5 @@ tests/test_routes.py
 tests/test_settings.py
 tests/test_sleep_schedule.py
 tests/test_themes.py
+tests/test_version.py
 tests/test_weather.py
