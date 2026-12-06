@@ -16,4 +16,4 @@ watchdog==7.1.1
 croniter==7.0.0
 # Used by scripts/do-prechecks.py in CI and locally.
 rich==15.0.0
-ruff==0.15.14
+ruff==0.17.6
