@@ -2,8 +2,8 @@
 # Use DecentDB v2.0.1 or newer for the latest features and improvements.
 # Example:
 #   python -m pip install -e /path/to/decentdb/bindings/python
-fastapi==0.165.2
-uvicorn[standard]==0.55.0
+fastapi==0.166.0
+uvicorn[standard]==0.56.0
 pydantic==2.14.4
 pydantic-settings==2.16.4
 python-multipart==0.0.34
@@ -16,4 +16,4 @@ watchdog==7.1.1
 croniter==7.0.0
 # Used by scripts/do-prechecks.py in CI and locally.
 rich==15.0.0
-ruff==0.15.14
+ruff==0.17.6
