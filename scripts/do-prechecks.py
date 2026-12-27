@@ -258,9 +258,9 @@ def validate_environment(options: argparse.Namespace) -> None:
     if needs_backend and VENV_PYTHON.is_file() and not decentdb_importable():
         problems.append(
             f"{VENV_PYTHON.relative_to(REPO_ROOT)} cannot import the DecentDB Python "
-            "binding, so backend tests cannot run. Install it with "
-            "`backend/.venv/bin/python -m pip install -e /path/to/decentdb/bindings/python` "
-            "and point DECENTDB_NATIVE_LIB at libdecentdb.so (README 'Prerequisites')."
+            "package, so backend tests cannot run. Install backend dependencies with "
+            "`cd backend && .venv/bin/python -m pip install -r requirements.txt` "
+            "(see README 'Prerequisites')."
         )
 
     if needs_frontend:
@@ -305,8 +305,9 @@ def venv_module_available(module: str) -> bool:
 def decentdb_importable() -> bool:
     """Whether the backend virtualenv can load the DecentDB native library.
 
-    DecentDB is not published to PyPI, so a fresh checkout has a virtualenv whose backend tests
-    all die inside ctypes. Probing once here turns that into an actionable message.
+    DecentDB is installed from its self-contained PyPI wheel as part of the backend
+    requirements. Probing once here turns a missing or incompatible installation into an
+    actionable message instead of an opaque failure inside the test suite.
     """
     try:
         return (

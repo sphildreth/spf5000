@@ -86,7 +86,6 @@ Environment variables take precedence over `spf5000.toml` settings for most valu
 | Variable | Description |
 |----------|-------------|
 | `SPF5000_CONFIG` | Path to `spf5000.toml` |
-| `DECENTDB_NATIVE_LIB` | Path to `libdecentdb.so` / `decentdb.dll` (if not in system library path) |
 | `SPF5000_DATA_DIR` | Override `[paths].data_dir` |
 | `SPF5000_CACHE_DIR` | Override `[paths].cache_dir` |
 | `SPF5000_LOG_DIR` | Override `[paths].log_dir` |

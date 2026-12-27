@@ -1,8 +1,8 @@
 # Dependency updates for SPF5000.
 #
-# DecentDB is intentionally absent: it is not published to PyPI and is installed from a private
-# checkout (see backend/requirements.txt), so Dependabot cannot resolve it. Bump that dependency
-# by hand together with the install instructions in the README.
+# DecentDB is installed from PyPI alongside the other backend requirements. When accepting a
+# DecentDB version bump, verify that the matching GitHub release provides the migration tool used
+# by scripts/install-pi.sh for existing field databases.
 
 version: 2
 updates:

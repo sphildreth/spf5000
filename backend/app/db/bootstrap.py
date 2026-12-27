@@ -349,7 +349,7 @@ INDEX_STATEMENTS = {
     "idx_asset_variants_asset_kind": "create index idx_asset_variants_asset_kind on asset_variants (asset_id, kind)",
     "idx_import_jobs_source_id": "create index idx_import_jobs_source_id on import_jobs (source_id)",
     "idx_provider_auth_flows_provider_status": "create index idx_provider_auth_flows_provider_status on provider_auth_flows (provider_name, status)",
-    "idx_weather_alerts_provider_location": "create index idx_weather_alerts_provider_location on weather_alerts (provider_name, location_key, display_priority)",
+    "idx_weather_alerts_provider_location": "create index idx_weather_alerts_provider_location on weather_alerts (provider_name, location_key)",
     "idx_weather_refresh_runs_provider_started": "create index idx_weather_refresh_runs_provider_started on weather_refresh_runs (provider_name, started_at)",
     "idx_import_jobs_started_at": "create index idx_import_jobs_started_at on import_jobs (started_at desc, id desc)",
     "idx_assets_active_imported_at": "create index idx_assets_active_imported_at on assets (is_active, imported_at desc)",
@@ -412,10 +412,19 @@ def bootstrap_database() -> None:
             if table_name not in existing_tables:
                 conn.execute(statement)
 
-        existing_indexes = {str(index["name"]) for index in conn.list_indexes()}
+        existing_indexes = {
+            str(index["name"]): index for index in conn.list_indexes()
+        }
         for index_name, statement in INDEX_STATEMENTS.items():
             if index_name not in existing_indexes:
                 conn.execute(statement)
+
+        weather_alerts_index = existing_indexes.get("idx_weather_alerts_provider_location")
+        if weather_alerts_index is not None:
+            columns = [str(column) for column in weather_alerts_index.get("columns") or []]
+            if columns != ["provider_name", "location_key"]:
+                conn.execute("drop index if exists idx_weather_alerts_provider_location")
+                conn.execute(INDEX_STATEMENTS["idx_weather_alerts_provider_location"])
 
         _ensure_column(
             conn,

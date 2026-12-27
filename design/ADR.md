@@ -43,6 +43,7 @@ That history is especially important for SPF5000 because runtime, persistence, a
 - `0024-server-owned-persisted-shuffle-bag.md` - backend-owned, DecentDB-persisted slideshow playback cycle that guarantees show-all-before-repeat
 - `0025-bound-sessionless-display-endpoints-by-client-ip.md` - per-client-IP rate limits on every sessionless endpoint, with proxy-supplied addresses trusted only when declared
 - `0026-use-read-only-display-preview-and-single-writer-playback.md` - read-only `/display?preview=1`, a single-writer playback contract, and admin-only originals with immutable derivative caching
+- `0027-use-pypi-decentdb-wheel.md` - install DecentDB from the pinned PyPI wheel and migrate legacy database formats during appliance upgrades
 
 ## Proposed ADRs
 

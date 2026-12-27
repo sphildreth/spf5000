@@ -18,8 +18,8 @@ These scripts are intentionally Pi-specific and opinionated. They automate the s
 4. stops the managed backend service if it is already running
 5. creates a timestamped pre-install database backup tarball when an existing DecentDB file is present
 6. creates or refreshes `backend/.venv`
-7. installs backend dependencies
-8. downloads the matching DecentDB release bundle, installs the Python binding, and stages the native library
+7. installs backend dependencies, including the pinned self-contained DecentDB wheel from PyPI
+8. checks the existing DecentDB database against the installed engine and, when it uses a legacy on-disk format, downloads the matching `decentdb-migrate` tool, migrates to a new database file, validates it, and swaps it into place after the pre-install backup
 9. installs frontend dependencies with `npm ci` from the checked-in `frontend/package-lock.json`, then builds `frontend/dist`
 10. creates a runtime `spf5000.toml` if needed
 11. installs the `systemd` unit
@@ -49,7 +49,7 @@ Common options:
 - `--skip-apt` - skip apt installation and validate only
 - `--force` - overwrite an existing generated config and bypass the non-Pi hardware guard
 
-The installer uses `DECENTDB_RELEASE_TAG=latest` by default. Set `DECENTDB_RELEASE_TAG=vX.Y.Z` in the environment if you want to override that latest-release behavior. For SPF5000, use DecentDB `v2.0.1` or newer for the latest features and improvements.
+Backend dependencies are pinned in `backend/requirements.txt`, including `decentdb==3.2.0`. DecentDB's published wheels bundle the native engine and require Python 3.12+.
 
 The runtime user should be a normal Raspberry Pi OS desktop account with a home directory. The installer writes the Chromium kiosk desktop entry to that user's `~/.config/autostart/` path and also adds a managed command block to `~/.config/labwc/autostart` so Raspberry Pi OS Desktop's default `labwc` Wayland session can launch the same kiosk script after login. Desktop Autologin should be configured for the same account.
 
@@ -79,7 +79,6 @@ It also manages build/runtime artifacts inside the checkout:
 backend/.venv/
 frontend/dist/
 frontend/node_modules/
-vendor/decentdb/
 ```
 
 Use `deploy/systemd/spf5000.service.template`, `deploy/autostart/spf5000-kiosk.desktop.template`, and `deploy/config/spf5000.toml.example` as the source-of-truth templates.
@@ -88,19 +87,16 @@ When the installer finds an existing database, it also writes a timestamped back
 
 ## DecentDB requirement
 
-The backend needs both parts of the upstream DecentDB Python integration:
+The backend installs DecentDB from PyPI through `backend/requirements.txt` (`decentdb==3.2.0`). Published wheels bundle both the Python binding and the native engine for CPython 3.12-3.15 on 64-bit Linux (`manylinux_2_28`, x86_64 and aarch64), macOS, and Windows.
 
-- the Python binding from `bindings/python`
-- the native C API library from the DecentDB release bundle
+On the supported Raspberry Pi path, `scripts/install-pi.sh`:
 
-On supported 64-bit Linux architectures, the installer now downloads the configured DecentDB GitHub release plus the matching source archive. By default that is the latest upstream release. On each run it:
+- verifies that the backend virtualenv uses Python 3.12 or newer
+- installs backend requirements into `backend/.venv`, including the DecentDB wheel
+- validates that `backend/.venv` can open an in-memory DecentDB connection
+- writes the `systemd` unit without a `DECENTDB_NATIVE_LIB` override
 
-- extracts the native library into `vendor/decentdb/`
-- installs or refreshes the Python binding into `backend/.venv`
-- validates that `backend/.venv` can open a DecentDB connection
-- writes `DECENTDB_NATIVE_LIB=<app-root>/vendor/decentdb/libdecentdb.so` into the managed `systemd` unit
-
-The supported prebuilt path is intended for 64-bit Raspberry Pi OS on ARM64. If no compatible DecentDB release asset is available for the current architecture, the installer exits with a clear error instead of silently enabling the backend in degraded `NullConnection` mode.
+If an existing database uses an older DecentDB on-disk format, the installer downloads the matching `decentdb-migrate` executable from the pinned DecentDB GitHub release, migrates the database into a temporary file, validates the migrated database with the installed wheel, and only then replaces the active database. If a compatible wheel or migration tool is unavailable for the current Python or architecture, the installer exits with a clear error instead of silently enabling the backend in degraded `NullConnection` mode or replacing the database.
 
 ## Re-running the installer
 
@@ -109,7 +105,7 @@ The supported prebuilt path is intended for 64-bit Raspberry Pi OS on ARM64. If 
 - apt installs can be repeated
 - an existing database is preserved into a timestamped `installer-backups/spf5000-ddb-install-backup-<timestamp>.tar.gz` archive before install changes are applied
 - the virtualenv can be refreshed
-- the DecentDB binding and native library are refreshed from the selected release each run
+- the DecentDB package is refreshed from the pinned backend requirements each run, and legacy databases are migrated when needed after backup
 - the service and autostart files are rewritten each run
 - the config file is preserved unless `--force` is used
 

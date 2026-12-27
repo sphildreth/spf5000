@@ -62,7 +62,7 @@ def _get_decentdb_display_version() -> tuple[str | None, str | None]:
             engine_version,
             "Loaded DecentDB engine reports "
             f"{engine_version}, while installed Python package metadata reports {metadata_version}. "
-            "If you are developing from a checkout, refresh the editable install metadata to keep them in sync.",
+            "Reinstall the backend requirements so the package metadata and bundled engine match.",
         )
 
     return engine_version, None

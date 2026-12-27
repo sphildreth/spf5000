@@ -27,12 +27,6 @@ SERVICE_FILE=""
 AUTOSTART_FILE=""
 AUTOSTART_LAUNCHER_FILE=""
 AUTOSTART_LABWC_FILE=""
-DECENTDB_RELEASE_TAG="${DECENTDB_RELEASE_TAG:-latest}"
-DECENTDB_RELEASE_ASSET_NAME=""
-DECENTDB_RELEASE_ASSET_URL=""
-DECENTDB_SOURCE_ARCHIVE_URL=""
-DECENTDB_VENDOR_DIR=""
-DECENTDB_NATIVE_LIB=""
 KIOSK_LOG_FILE=""
 PREINSTALL_DATABASE_BACKUP=""
 
@@ -57,8 +51,8 @@ Options:
 Notes:
   - The installer expects an existing SPF5000 checkout at --app-root.
   - A stable security.session_secret is generated only when a new config file is created.
-  - The installer downloads the latest matching DecentDB native release plus the matching source archive for the Python binding.
-  - Set DECENTDB_RELEASE_TAG=vX.Y.Z to override the default latest-release behavior.
+  - Python 3.12+ is required so pip can install the self-contained DecentDB wheel from PyPI.
+  - Existing legacy DecentDB databases are migrated automatically using the matching decentdb-migrate release tool.
 EOF
 }
 
@@ -316,7 +310,6 @@ safely_close_database_connections() {
   run_as_user_shell "${RUNTIME_USER}" "
     cd '${backend_dir}' &&
     SPF5000_CONFIG='${CONFIG_PATH}' &&
-    DECENTDB_NATIVE_LIB='${DECENTDB_NATIVE_LIB}' &&
     .venv/bin/python -c '
 from app.db.connection import reset_connection_state
 reset_connection_state()
@@ -379,6 +372,12 @@ ensure_backend_venv() {
     log "Reusing existing backend virtual environment."
   fi
 
+  if ! "${venv_python}" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 12) else 1)'; then
+    fail "Python 3.12 or newer is required to install the DecentDB wheel; backend/.venv uses $(${venv_python} --version 2>&1). Upgrade Python and remove ${backend_dir}/.venv before re-running."
+  fi
+
+  remove_unmanaged_legacy_decentdb_package "${venv_python}"
+
   log "Upgrading pip in the backend virtual environment."
   run_as_user_shell "${RUNTIME_USER}" "cd '${backend_dir}' && .venv/bin/python -m pip install --upgrade pip"
 
@@ -386,13 +385,54 @@ ensure_backend_venv() {
   run_as_user_shell "${RUNTIME_USER}" "cd '${backend_dir}' && .venv/bin/python -m pip install -r requirements.txt"
 }
 
-decentdb_release_asset_suffix() {
+remove_unmanaged_legacy_decentdb_package() {
+  local venv_python="$1"
+
+  "${venv_python}" - <<'PY'
+import shutil
+import sysconfig
+from pathlib import Path
+
+seen: set[Path] = set()
+for key in ("purelib", "platlib"):
+    base = Path(sysconfig.get_paths()[key])
+    if base in seen or not base.is_dir():
+        continue
+    seen.add(base)
+    if any(base.glob("decentdb-*.dist-info")):
+        continue
+    for package_name in ("decentdb", "decentdb_sqlalchemy"):
+        target = base / package_name
+        if target.is_dir():
+            shutil.rmtree(target)
+PY
+}
+
+pinned_decentdb_version() {
+  local requirements_file="${APP_ROOT}/backend/requirements.txt"
+
+  python3 - "${requirements_file}" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+requirements_file = Path(sys.argv[1])
+for raw_line in requirements_file.read_text(encoding="utf-8").splitlines():
+    match = re.match(r"\s*decentdb==([^\s#]+)", raw_line)
+    if match:
+        print(match.group(1))
+        raise SystemExit(0)
+raise SystemExit(1)
+PY
+}
+
+decentdb_release_asset_arch() {
   case "$(uname -m)" in
     aarch64|arm64)
-      printf '%s\n' 'Linux-arm64.tar.gz'
+      printf '%s\n' 'Linux-arm64'
       ;;
     x86_64|amd64)
-      printf '%s\n' 'Linux-x64.tar.gz'
+      printf '%s\n' 'Linux-x64'
       ;;
     *)
       return 1
@@ -400,127 +440,176 @@ decentdb_release_asset_suffix() {
   esac
 }
 
-resolve_decentdb_release() {
-  local asset_suffix=""
-  local release_info=()
+validate_decentdb_runtime() {
+  local backend_dir="${APP_ROOT}/backend"
+  local venv_python="${backend_dir}/.venv/bin/python"
 
-  asset_suffix="$(decentdb_release_asset_suffix)" || fail "No supported prebuilt DecentDB release is available for architecture $(uname -m). Use a 64-bit Raspberry Pi OS image or install DecentDB manually from source."
+  log "Validating the installed DecentDB runtime."
+  if ! env -u DECENTDB_NATIVE_LIB "${venv_python}" -c 'import decentdb; conn = decentdb.connect(":memory:"); conn.close()' >/dev/null 2>&1; then
+    fail "DecentDB Python package installed, but opening an in-memory database failed. Ensure Python 3.12+ is active and a compatible PyPI wheel was installed."
+  fi
+}
 
-  mapfile -t release_info < <(python3 - "${DECENTDB_RELEASE_TAG}" "${asset_suffix}" <<'PY'
-import json
+copy_database_bundle() {
+  local source_db="$1"
+  local destination_db="$2"
+  local suffix=""
+
+  cp -a "${source_db}" "${destination_db}"
+  for suffix in .wal .shm -wal -shm; do
+    if [[ -f "${source_db}${suffix}" ]]; then
+      cp -a "${source_db}${suffix}" "${destination_db}${suffix}"
+    fi
+  done
+}
+
+probe_database_with_current_runtime() {
+  local database_path="$1"
+  local venv_python="$2"
+
+  env -u DECENTDB_NATIVE_LIB "${venv_python}" - "${database_path}" <<'PY'
 import sys
-import urllib.parse
-import urllib.request
 
-requested_tag = sys.argv[1]
-asset_suffix = sys.argv[2]
+import decentdb
 
-if requested_tag == "latest":
-    api_url = "https://api.github.com/repos/sphildreth/decentdb/releases/latest"
-else:
-    api_url = "https://api.github.com/repos/sphildreth/decentdb/releases/tags/" + urllib.parse.quote(requested_tag, safe="")
-
-request = urllib.request.Request(
-    api_url,
-    headers={
-        "Accept": "application/vnd.github+json",
-        "User-Agent": "spf5000-install-pi",
-    },
-)
-
-with urllib.request.urlopen(request) as response:
-    release = json.load(response)
-
-tag_name = release["tag_name"]
-asset_name = None
-asset_url = None
-for asset in release.get("assets", []):
-    name = asset.get("name", "")
-    if name.startswith("decentdb-v") and name.endswith(asset_suffix):
-        asset_name = name
-        asset_url = asset.get("browser_download_url")
-        break
-
-if not asset_name or not asset_url:
-    raise SystemExit(f"Missing DecentDB release asset matching decentdb-v*{asset_suffix} for {tag_name}")
-
-source_url = f"https://github.com/sphildreth/decentdb/archive/refs/tags/{tag_name}.tar.gz"
-
-print(tag_name)
-print(asset_name)
-print(asset_url)
-print(source_url)
+try:
+    conn = decentdb.connect(sys.argv[1])
+    conn.list_tables()
+    conn.close()
+except Exception as exc:
+    if "unsupported database format version" in str(exc).lower():
+        print("LEGACY_FORMAT")
+        raise SystemExit(3)
+    print(f"ERROR: {exc}")
+    raise SystemExit(1)
+print("SUPPORTED")
 PY
-)
-
-[[ "${#release_info[@]}" -eq 4 ]] || fail "Could not resolve DecentDB release metadata from GitHub."
-
-DECENTDB_RELEASE_TAG="${release_info[0]}"
-DECENTDB_RELEASE_ASSET_NAME="${release_info[1]}"
-DECENTDB_RELEASE_ASSET_URL="${release_info[2]}"
-DECENTDB_SOURCE_ARCHIVE_URL="${release_info[3]}"
 }
 
-download_and_extract_tarball() {
-  local url="$1"
-  local output_dir="$2"
+validate_migrated_database() {
+  local database_path="$1"
+  local venv_python="$2"
 
-  mkdir -p "${output_dir}"
-  curl --fail --silent --show-error --location "${url}" | tar -xz -C "${output_dir}" --strip-components=1
+  env -u DECENTDB_NATIVE_LIB "${venv_python}" - "${database_path}" <<'PY'
+import sys
+
+import decentdb
+
+conn = decentdb.connect(sys.argv[1])
+try:
+    tables = set(conn.list_tables())
+    if "settings" not in tables:
+        raise SystemExit("migrated database is missing the settings table")
+    settings_count = conn.execute("SELECT COUNT(*) FROM settings").fetchone()[0]
+    print(f"validated migrated database ({len(tables)} tables, {settings_count} settings rows)")
+finally:
+    conn.close()
+PY
 }
 
-find_decentdb_native_lib() {
-  local search_dir="$1"
-  local candidate=""
+migrate_existing_database() {
+  local database_path="$1"
+  local venv_python="$2"
+  local pinned_version=""
+  local asset_arch=""
+  local asset_name=""
+  local download_url=""
+  local work_dir=""
+  local archive_path=""
+  local extract_dir=""
+  local migrate_bin=""
+  local migrated_db=""
+  local database_mode=""
+  local suffix=""
 
-  for candidate in \
-    "${search_dir}/libdecentdb.so" \
-    "${search_dir}/libc_api.so"; do
-    if [[ -f "${candidate}" ]]; then
-      printf '%s\n' "${candidate}"
-      return 0
+  pinned_version="$(pinned_decentdb_version)" || fail "Could not determine the pinned decentdb version from ${APP_ROOT}/backend/requirements.txt."
+  asset_arch="$(decentdb_release_asset_arch)" || fail "No supported DecentDB migration tool is available for architecture $(uname -m). Install decentdb-migrate manually for the pinned DecentDB v${pinned_version} release and re-run."
+
+  asset_name="decentdb-v${pinned_version}-${asset_arch}.tar.gz"
+  download_url="https://github.com/sphildreth/decentdb/releases/download/v${pinned_version}/${asset_name}"
+
+  mkdir -p "${CACHE_DIR}/tmp"
+  work_dir="$(mktemp -d "${CACHE_DIR}/tmp/decentdb-migrate.XXXXXX")"
+  archive_path="${work_dir}/${asset_name}"
+  extract_dir="${work_dir}/extract"
+  migrated_db="${work_dir}/spf5000.ddb"
+
+  log "Downloading DecentDB migration tool from ${download_url}."
+  curl --fail --silent --show-error --location --retry 3 "${download_url}" -o "${archive_path}"
+  mkdir -p "${extract_dir}"
+  tar -xzf "${archive_path}" -C "${extract_dir}"
+
+  migrate_bin="$(find "${extract_dir}" -type f -name 'decentdb-migrate' -perm /111 -print -quit)"
+  [[ -n "${migrate_bin}" ]] || fail "Downloaded ${asset_name}, but no decentdb-migrate executable was found inside it."
+
+  log "Migrating existing DecentDB database at ${database_path} to match DecentDB v${pinned_version}."
+  "${migrate_bin}" --source "${database_path}" --dest "${migrated_db}"
+
+  validate_migrated_database "${migrated_db}" "${venv_python}"
+
+  database_mode="$(stat -c '%a' "${database_path}" 2>/dev/null || printf '0640')"
+  for suffix in .wal .shm -wal -shm; do
+    rm -f "${database_path}${suffix}"
+  done
+
+  cp -a "${migrated_db}" "${database_path}.migrating"
+  for suffix in .wal .shm -wal -shm; do
+    if [[ -f "${migrated_db}${suffix}" ]]; then
+      cp -a "${migrated_db}${suffix}" "${database_path}.migrating${suffix}"
     fi
   done
 
-  return 1
+  chown "${RUNTIME_USER}:${RUNTIME_GROUP}" "${database_path}.migrating"
+  chmod "${database_mode}" "${database_path}.migrating"
+  for suffix in .wal .shm -wal -shm; do
+    if [[ -f "${database_path}.migrating${suffix}" ]]; then
+      chown "${RUNTIME_USER}:${RUNTIME_GROUP}" "${database_path}.migrating${suffix}"
+      chmod "${database_mode}" "${database_path}.migrating${suffix}"
+    fi
+  done
+
+  mv -f "${database_path}.migrating" "${database_path}"
+  for suffix in .wal .shm -wal -shm; do
+    if [[ -f "${database_path}.migrating${suffix}" ]]; then
+      mv -f "${database_path}.migrating${suffix}" "${database_path}${suffix}"
+    fi
+  done
+
+  rm -rf "${work_dir}"
+  log "Migrated DecentDB database at ${database_path} (pre-migration backup: ${PREINSTALL_DATABASE_BACKUP:-not created})."
 }
 
-ensure_decentdb_runtime() {
-  local backend_dir="${APP_ROOT}/backend"
-  local venv_python="${backend_dir}/.venv/bin/python"
-  local native_extract_dir="${CACHE_DIR}/tmp/decentdb-native"
-  local source_extract_dir="${CACHE_DIR}/tmp/decentdb-source"
-  local extracted_native_lib=""
+ensure_database_format_compatible() {
+  local database_path=""
+  local venv_python="${APP_ROOT}/backend/.venv/bin/python"
+  local probe_dir=""
+  local probe_status=0
+  local probe_output=""
 
-  resolve_decentdb_release
-
-  DECENTDB_VENDOR_DIR="${APP_ROOT}/vendor/decentdb"
-
-  log "Downloading DecentDB native release ${DECENTDB_RELEASE_ASSET_NAME}."
-  rm -rf "${native_extract_dir}" "${source_extract_dir}" "${DECENTDB_VENDOR_DIR}"
-  download_and_extract_tarball "${DECENTDB_RELEASE_ASSET_URL}" "${native_extract_dir}"
-
-  extracted_native_lib="$(find_decentdb_native_lib "${native_extract_dir}")" || fail "Downloaded DecentDB release ${DECENTDB_RELEASE_ASSET_NAME}, but no Linux native library was found inside it."
-
-  mkdir -p "${DECENTDB_VENDOR_DIR}"
-  cp -a "${native_extract_dir}/." "${DECENTDB_VENDOR_DIR}/"
-  chown -R "${RUNTIME_USER}:${RUNTIME_GROUP}" "${DECENTDB_VENDOR_DIR}"
-
-  DECENTDB_NATIVE_LIB="$(find_decentdb_native_lib "${DECENTDB_VENDOR_DIR}")" || fail "Installed DecentDB release bundle, but could not locate the managed native library under ${DECENTDB_VENDOR_DIR}."
-
-  log "Downloading DecentDB source archive ${DECENTDB_RELEASE_TAG} for the Python binding."
-  download_and_extract_tarball "${DECENTDB_SOURCE_ARCHIVE_URL}" "${source_extract_dir}"
-  chown -R "${RUNTIME_USER}:${RUNTIME_GROUP}" "${source_extract_dir}"
-
-  [[ -f "${source_extract_dir}/bindings/python/pyproject.toml" ]] || fail "Downloaded DecentDB source archive ${DECENTDB_RELEASE_TAG}, but bindings/python/pyproject.toml was not found."
-
-  log "Installing DecentDB Python binding from the ${DECENTDB_RELEASE_TAG} source archive."
-  run_as_user_shell "${RUNTIME_USER}" "cd '${backend_dir}' && .venv/bin/python -m pip install --force-reinstall '${source_extract_dir}/bindings/python'"
-
-  log "Validating DecentDB runtime with ${DECENTDB_NATIVE_LIB}."
-  if ! env DECENTDB_NATIVE_LIB="${DECENTDB_NATIVE_LIB}" "${venv_python}" -c 'import decentdb; conn = decentdb.connect(":memory:"); conn.close()' >/dev/null 2>&1; then
-    fail "DecentDB Python binding installed, but opening a database with ${DECENTDB_NATIVE_LIB} failed."
+  database_path="$(resolve_database_backup_source_path)"
+  if [[ ! -f "${database_path}" ]]; then
+    log "No existing DecentDB database at ${database_path}; skipping format check."
+    return
   fi
+
+  mkdir -p "${CACHE_DIR}/tmp"
+  probe_dir="$(mktemp -d "${CACHE_DIR}/tmp/decentdb-compat.XXXXXX")"
+  copy_database_bundle "${database_path}" "${probe_dir}/spf5000.ddb"
+
+  probe_output="$(probe_database_with_current_runtime "${probe_dir}/spf5000.ddb" "${venv_python}" 2>&1)" || probe_status=$?
+  rm -rf "${probe_dir}"
+
+  if [[ "${probe_status}" -eq 0 && "${probe_output}" == *"SUPPORTED"* ]]; then
+    log "Existing DecentDB database at ${database_path} is compatible with the installed engine."
+    return
+  fi
+
+  if [[ "${probe_status}" -ne 3 && "${probe_output}" != *"LEGACY_FORMAT"* ]]; then
+    fail "Could not open existing DecentDB database at ${database_path} with the installed engine: ${probe_output}. Pre-install backup: ${PREINSTALL_DATABASE_BACKUP:-not created}."
+  fi
+
+  log "Existing DecentDB database at ${database_path} uses a legacy format."
+  migrate_existing_database "${database_path}" "${venv_python}"
 }
 
 build_frontend() {
@@ -662,8 +751,7 @@ install_service_file() {
     "RUNTIME_GROUP=${RUNTIME_GROUP}" \
     "BACKEND_DIR=${APP_ROOT}/backend" \
     "CONFIG_PATH=${CONFIG_PATH}" \
-    "PYTHON_BIN=${python_bin}" \
-    "DECENTDB_NATIVE_LIB=${DECENTDB_NATIVE_LIB}"
+    "PYTHON_BIN=${python_bin}"
 
   chmod 0644 "${SERVICE_FILE}"
 }
@@ -776,8 +864,7 @@ What was configured
   labwc entry   : ${AUTOSTART_LABWC_FILE}
   Display URL   : ${DISPLAY_URL}
   DB backup     : ${PREINSTALL_DATABASE_BACKUP:-not created}
-  DecentDB tag  : ${DECENTDB_RELEASE_TAG}
-  DecentDB lib  : ${DECENTDB_NATIVE_LIB}
+  DecentDB      : PyPI wheel pinned in backend/requirements.txt
   Kiosk log     : ${KIOSK_LOG_FILE}
 
 Useful commands
@@ -810,7 +897,8 @@ main() {
   safely_close_database_connections
   backup_existing_database_if_present
   ensure_backend_venv
-  ensure_decentdb_runtime
+  validate_decentdb_runtime
+  ensure_database_format_compatible
   build_frontend
   write_config_if_needed
   install_empty_cursor

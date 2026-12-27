@@ -25,3 +25,4 @@
 - 0024 Server-owned persisted shuffle bag for slideshow playback
 - 0025 Bound sessionless display endpoints by client IP
 - 0026 Use a read-only display preview and a single-writer playback contract
+- 0027 Use the published PyPI DecentDB wheel

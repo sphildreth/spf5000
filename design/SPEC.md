@@ -30,7 +30,7 @@ The architecture follows the accepted ADR set in `design/adr/0001` through `0015
 - expose weather settings, weather status, weather alert, and display-facing weather APIs
 - expose doctor/health diagnostics APIs for subsystem status and remediation guidance
 - keep routes thin and place orchestration in services
-- persist state through explicit repository SQL over the DecentDB DB-API binding
+- persist state through explicit repository SQL over the DecentDB Python package from PyPI, whose published wheel bundles the native DB-API engine
 - manage local import, admin uploads, duplicate detection, original-file storage, and derivative generation
 - manage database snapshot/export, validated database restore, collection media export, and the runtime coordination those workflows require
 - manage scheduled weather and alert refresh into local cached state
@@ -664,6 +664,8 @@ Rate limit: 60 requests/minute per session on admin endpoints (enforced when `SP
 
 ### Development
 
+- Python 3.12+ is required for the published DecentDB wheels
+- `backend/requirements.txt` pins `decentdb==3.2.0`; installing it provides both the Python binding and native engine
 - backend launched with `cd backend && .venv/bin/python -m app`
 - frontend Vite dev server on port `5173`
 - Vite proxies `/api` to the backend
@@ -679,9 +681,9 @@ Rate limit: 60 requests/minute per session on admin endpoints (enforced when `SP
 ### Pi appliance provisioning
 
 - `scripts/install-pi.sh` is the first-pass Pi-specific installer for Raspberry Pi OS Desktop
-- the installer assumes an existing SPF5000 checkout, creates or refreshes `backend/.venv`, installs the DecentDB Python binding from the matching source archive, downloads the DecentDB native library from the matching release bundle, builds `frontend/dist`, generates a runtime `spf5000.toml`, installs the `systemd` unit, and installs the Chromium autostart entry for the selected non-root user
+- the installer assumes an existing SPF5000 checkout, creates or refreshes `backend/.venv`, installs pinned backend dependencies including the self-contained DecentDB wheel from PyPI, migrates legacy-format DecentDB databases after a pre-install backup when needed, builds `frontend/dist`, generates a runtime `spf5000.toml`, installs the `systemd` unit, and installs the Chromium autostart entry for the selected non-root user
 - default Pi runtime paths are `/opt/spf5000`, `/var/lib/spf5000`, `/var/cache/spf5000`, and `/var/lib/spf5000/spf5000.toml`
-- the generated `systemd` unit runs `cd backend && .venv/bin/python -m app` with `SPF5000_CONFIG` pointing at the generated runtime config and `DECENTDB_NATIVE_LIB` pointing at the staged DecentDB C API library from the downloaded release bundle
+- the generated `systemd` unit runs `cd backend && .venv/bin/python -m app` with `SPF5000_CONFIG` pointing at the generated runtime config; the bundled DecentDB wheel resolves its own native library
 - the generated Chromium autostart entry launches the local `/display` route in kiosk mode after a short startup delay
 - `scripts/uninstall-pi.sh` removes the service and kiosk autostart while preserving config, database, cache, and imported assets by default
 - `scripts/doctor.sh` checks runtime prerequisites, service state, filesystem paths, local health endpoints, display playlist/sleep state, first-slide asset reachability, and kiosk wiring

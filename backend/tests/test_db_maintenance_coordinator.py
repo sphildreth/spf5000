@@ -8,7 +8,12 @@ from app.core.config import settings
 from app.services.db_maintenance_coordinator import DatabaseMaintenanceCoordinator
 
 
-def test_maintenance_coordinator_runs_and_reports_status() -> None:
+def test_maintenance_coordinator_runs_and_reports_status(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "database_path", tmp_path / "spf5000.ddb")
+
     coord = DatabaseMaintenanceCoordinator(
         interval_seconds=3600,
         initial_delay_seconds=60,

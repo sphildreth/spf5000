@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="graphics/logo-1024x1024.png" alt="SPF5000 logo" width="220" />
+  <img src="graphics/logo-1024x1024.png" alt="SPF5000 logo" width="180" />
 </p>
 
 <h1 align="center">Super Picture Frame 5000</h1>
@@ -10,143 +10,101 @@
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick start</a>
-  ·
-  <a href="#raspberry-pi-appliance-deployment">Pi deployment</a>
-  ·
-  <a href="#development">Development</a>
-  ·
+  <a href="https://github.com/sphildreth/spf5000/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/sphildreth/spf5000/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/sphildreth/spf5000/releases"><img alt="Version 1.3.0" src="https://img.shields.io/badge/version-1.3.0-2563eb?style=flat-square"></a>
+  <a href="backend/pyproject.toml"><img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-3776AB?style=flat-square&amp;logo=python&amp;logoColor=white"></a>
+  <a href="frontend/package.json"><img alt="React 19 + Vite" src="https://img.shields.io/badge/react-19%20%2B%20vite-61DAFB?style=flat-square&amp;logo=react&amp;logoColor=111827"></a>
+  <a href="docs/PI_SETUP_GUIDE.md"><img alt="Raspberry Pi kiosk runtime" src="https://img.shields.io/badge/raspberry%20pi-kiosk%20runtime-C51A4A?style=flat-square&amp;logo=raspberrypi&amp;logoColor=white"></a>
+  <a href="LICENSE"><img alt="License Apache 2.0" src="https://img.shields.io/badge/license-Apache%202.0-4b5563?style=flat-square"></a>
+</p>
+
+<p align="center">
+  <a href="#features">Features</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="#development">Development</a> ·
   <a href="#documentation">Documentation</a>
 </p>
 
 <p align="center">
-  <img alt="Version 1.2.0" src="https://img.shields.io/badge/version-1.2.0-2563eb?style=flat-square" />
-  <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white" />
-  <img alt="React 19 + Vite" src="https://img.shields.io/badge/react-19%20%2B%20vite-61DAFB?style=flat-square&logo=react&logoColor=111827" />
-  <img alt="Raspberry Pi kiosk runtime" src="https://img.shields.io/badge/raspberry%20pi-kiosk%20runtime-C51A4A?style=flat-square&logo=raspberrypi&logoColor=white" />
-  <img alt="License Apache 2.0" src="https://img.shields.io/badge/license-Apache%202.0-4b5563?style=flat-square" />
+  <img src="docs/assets/readme/demo.gif" alt="Animated tour of SPF5000 showing the admin Library, Display settings, Backups, and fullscreen slideshow screens" width="1000" />
 </p>
 
+<p align="center"><em>Animated tour: upload photos in the admin Library, tune Display settings, inspect Backups, and watch the fullscreen /display surface.</em></p>
+
+## Overview
+
 SPF5000 is a self-hosted, LAN-manageable digital picture frame stack for Raspberry Pi-class hardware. It is built for households that want an appliance-like frame without subscriptions, vendor lock-in, fragile mobile apps, cloud dependency, or visible black flashes between slides.
-<details>
-<summary>Table of contents</summary>
 
-- [✨ Key Features](#-key-features)
-- [Architecture at a glance](#architecture-at-a-glance)
-- [Quick start](#quick-start)
-- [Configuration](#configuration)
-- [Raspberry Pi appliance deployment](#raspberry-pi-appliance-deployment)
-- [Development](#development)
-- [API and UX surface](#api-and-ux-surface)
-- [Project structure](#project-structure)
-- [Documentation](#documentation)
-- [Current limits](#current-limits)
-- [Contributing](#contributing)
-- [License](#license)
+The Pi boots into a dedicated fullscreen Chromium kiosk at `/display`. A local FastAPI backend owns playback state in DecentDB, keeps metadata and settings on-device, stores originals and generated derivatives on the filesystem, and exposes a browser-based admin console for setup, library management, display tuning, backups, weather, and diagnostics.
 
-</details>
+## Features
 
-## ✨ Key Features
+### Appliance display
 
-SPF5000 exists to make a digital picture frame feel like a dependable home appliance instead of a subscription service. Here are the highlights of what's inside:
+- **Offline-first playback** — photos, metadata, weather cache, and playback state stay local; playback does not depend on live cloud responses.
+- **No black-flash transitions** — the fullscreen `/display` route uses a dual-layer renderer that preloads and decodes the next photo before sliding it in.
+- **Show all before repeating** — shuffle playback is a server-owned cycle persisted in DecentDB, so progress survives reloads, kiosk restarts, and library changes.
+- **Read-only preview** — `/display?preview=1` lets administrators inspect the current pass without advancing the kiosk cursor.
+- **Portrait and mixed-aspect presentation** — supports `black`, `dominant_color`, `gradient`, `soft_vignette`, `palette_wash`, `blurred_backdrop`, `mirrored_edges`, and `adaptive_auto` background treatments.
+- **Quiet hours and sleep schedule** — app-managed sleep windows are evaluated in the configured display timezone and pause slideshow timers instead of advancing photos unseen.
+- **Weather and alerts** — cached National Weather Service conditions render as a configurable widget, with badge, banner, fullscreen, and repeating-fullscreen alert behavior.
+- **Theme support** — validated, repository-backed token themes style the admin and display surfaces.
 
-- 🔌 **Offline-First by Design** — Playback stays local and cached instead of depending on live cloud responses.
-- 🖼️ **Appliance-Oriented UX** — The Pi boots directly into a dedicated, gorgeous fullscreen slideshow at `/display`.
-- 🚀 **Smooth Transitions** — Say goodbye to jarring black flashes! The display route uses a dual-layer renderer that preloads the next image before animating.
-- 🔀 **Show All Before Repeating** — Shuffle playback is a server-owned cycle persisted in **DecentDB**, so every photo in a collection appears once before any repeat, surviving browser reloads, kiosk restarts, and library changes.
-- 🎨 **Expanded Background Presentation** — Portrait and mixed-aspect slides support `black`, `dominant_color`, `gradient`, `soft_vignette`, `palette_wash`, `blurred_backdrop`, `mirrored_edges`, and `adaptive_auto`; cached display-variant metadata drives color-based modes while image-based treatments can reuse the display variant at render time.
-- 📱 **LAN-Managed Admin** — Setup, login, settings, import, and diagnostics are seamlessly available from a browser on your local network.
-- 🧳 **Backup & Export Ready** — Download ZIP backups of the DecentDB state, restore validated database backups, and export original collection media without dropping to SSH.
-- 🌦️ **Weather & Alerts** — Built-in National Weather Service integration for real-time widget overlays and fullscreen alerts.
-- 🛠️ **Modern Stack** — Built with a snappy **FastAPI backend** and a polished **React 19 + TypeScript + Vite frontend**.
-- 🔒 **Secure & Private** — Single-admin session auth, clear storage boundaries with **DecentDB**, and locally managed files with SHA-256 duplicate detection.
-- 🌙 **Smart Scheduling** — App-managed sleep schedule stored in DecentDB, evaluated in a configurable display timezone with Pi-local fallback, and surfaced in the admin UI with both Pi-local and display-time clocks.
-- 🍓 **Pi-Ready** — Includes appliance scripts for install, uninstall, and health checks on Raspberry Pi OS Desktop.
-- 🔍 **Doctor Page** — Built-in health diagnostics page that aggregates subsystem status, identifies problems, and provides actionable remediation guidance.
-- 📜 **Admin Log Viewer** — Inspect recent SPF5000 log files and rotated backups from the admin UI without dropping to SSH.
-- 🎨 **Token-Based Theme System** — Customizable admin and display appearance through validated, repository-backed theme definitions (see `docs/THEME_DEFINITION_GUIDE.md`).
-- 📁 **Auto-Scan Import** — Optionally watch the local import directory and automatically ingest new images as they appear.
+### Library and administration
 
-## Architecture at a glance
+- **Browser setup and login** — first-run `/setup` creates the single local admin account; `/login` protects the admin shell while `/display` stays public.
+- **Photo management** — batch upload images, scan a local import folder, deduplicate by SHA-256, browse generated thumbnails and display variants, and organize collections with optional per-collection storage paths.
+- **Auto-scan and watching** — optionally watch the local import directory and ingest new images as they appear.
+- **Backups and export** — download database backup ZIPs, restore validated database snapshots, and export original collection media separately.
+- **Doctor and log viewer** — inspect application, database, storage, provider, weather, display, and backup health without dropping to SSH.
+- **Themes and display tuning** — configure slideshow timing, transitions, fit mode, background fill, display timezone, sleep schedule, weather widget, and alert behavior from the UI.
 
-### Core stack
+## Requirements and supported platforms
 
-- **Backend:** FastAPI
-- **Frontend:** React 19 + TypeScript + Vite
-- **Structured state:** DecentDB
-- **Binary storage:** local filesystem
-- **Display runtime:** Chromium kiosk mode on Raspberry Pi
+- **Appliance:** Raspberry Pi 3, 4, or 5 running Raspberry Pi OS Desktop (64-bit recommended) with Chromium for the kiosk.
+- **Backend:** Python `3.12+`; `backend/requirements.txt` installs the pinned `decentdb==3.2.0` PyPI wheel, whose published wheels bundle the native engine for CPython 3.12-3.15 on 64-bit Linux (`manylinux_2_28`, x86_64 and aarch64), macOS, and Windows.
+- **Frontend tooling:** Node.js and npm (CI uses Node 22).
+- **Supported image formats:** `.jpg`, `.jpeg`, `.png`, `.webp`, `.bmp`, `.gif`, `.tif`, `.tiff`.
 
-### Runtime flow
-
-```text
-Local import folder  ────►  LocalFilesProvider  ────►  import service
-                                                                     │
-                     ┌───────────────────────────────────────────────┴────────────────┐
-                     ▼                                                                ▼
-              DecentDB metadata/settings/bootstrap                           Filesystem originals +
-                        state                                                  display/thumbnail variants
-                                                                                              │
-                                                                                              ▼
-                                                                                    /api/display/playlist
-                                                                                              │
-                                                                                              ▼
-                                                                                Chromium kiosk at /display
-```
-
-### Display behavior
-
-The fullscreen `/display` route is intentionally separate from the admin shell. It stays public, runs without admin chrome, uses a hidden cursor, preloads the next slide before transitioning, supports configurable `black`, `dominant_color`, `gradient`, `soft_vignette`, `palette_wash`, `blurred_backdrop`, `mirrored_edges`, and `adaptive_auto` background presentation, keeps cached display-variant metadata as the source for color-based modes, may reuse the display variant directly for image-based modes, and can render an intentional black fullscreen sleep state during configured quiet hours evaluated in the configured display timezone or the Pi-local timezone when none is set. Quiet hours and fullscreen alerts pause the slideshow timers instead of advancing photographs behind the overlay. The `/display` route also applies the active token-based theme to its chrome when a theme is selected.
-
-The kiosk is the single writer of the persisted playback cycle. The admin **Preview display** link opens `/display?preview=1`, a read-only view that never deals a cycle or advances the cursor, so previewing from a laptop cannot move the frame's place in the slideshow (see ADR `0026`).
-
-Weather and alert overlays are also display concerns, but they still follow the same appliance rules: weather and alerts are fetched and cached by the backend, `/display` consumes only cached data, and sleep mode remains the highest-precedence fullscreen state.
+No separate DecentDB checkout, Rust build, or `DECENTDB_NATIVE_LIB` configuration is required. The Raspberry Pi installer also checks existing databases and migrates legacy DecentDB on-disk formats after taking its pre-install backup.
 
 ## Quick start
 
-### Prerequisites
-
-- Python `3.11+`
-- Node.js and npm
-- for source-based local development, a local **DecentDB checkout** so you can install the Python binding and build the native library
-
-SPF5000 does **not** install DecentDB from `backend/requirements.txt`. You must make both the editable Python binding and the native library available separately.
-For local development in this repo, the expected DecentDB path is still a source checkout. The Raspberry Pi appliance installer uses a different path: it downloads the latest matching release bundle for the native library and the matching source archive for the Python binding.
-
-### 1. Start the backend
-
-Build the DecentDB native library first:
+### Raspberry Pi appliance
 
 ```bash
-cd /path/to/decentdb
-cargo build -p decentdb
+sudo raspi-config nonint do_blanking 1
+
+sudo mkdir -p /opt
+cd /opt
+sudo git clone https://github.com/sphildreth/spf5000.git
+sudo chown -R pi:pi /opt/spf5000
+
+cd /opt/spf5000
+sudo ./scripts/install-pi.sh --user pi
+sudo ./scripts/doctor.sh --user pi
+sudo reboot
 ```
+
+After reboot, open `http://<pi-hostname-or-ip>:8000/setup` from another device on the LAN. The installer creates `backend/.venv`, installs the pinned backend requirements from PyPI (including DecentDB), builds `frontend/dist`, migrates legacy databases when needed, installs the `systemd` service, and wires up the Chromium kiosk autostart.
+
+To upgrade an installed appliance, update the checkout and re-run `sudo ./scripts/install-pi.sh --user pi`; the installer stops the service, backs up the database, refreshes pinned dependencies, rewrites the service unit, and validates the backend health endpoint.
+
+### Local development
+
+The backend reads `spf5000.toml` from the repository root by default; override the path with `SPF5000_CONFIG=/path/to/spf5000.toml`.
 
 ```bash
 cd backend
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-python -m pip install -e /path/to/decentdb/bindings/python
-export DECENTDB_NATIVE_LIB=/path/to/decentdb/target/debug/libdecentdb.so
 python -m app
 ```
 
-If you cloned `decentdb` next to this repository, a typical install looks like this:
-
-```bash
-cd backend
-source .venv/bin/activate
-python -m pip install -e ../../decentdb/bindings/python
-export DECENTDB_NATIVE_LIB=$PWD/../../decentdb/target/debug/libdecentdb.so
-python -m app
-```
-
-When running from a DecentDB source checkout, `target/debug/libdecentdb.so` is the normal Linux development output and `target/release/libdecentdb.so` is the optimized output. Release bundles ship `libdecentdb.so`; older local builds may expose `libc_api.so`. The Python binding accepts either filename, and `DECENTDB_NATIVE_LIB` can point to either one.
-
-The backend reads `spf5000.toml` from the repo root by default. Override the config path with `SPF5000_CONFIG=/path/to/spf5000.toml`.
-
-### 2. Start the frontend dev server
+In a second terminal, start the frontend dev server:
 
 ```bash
 cd frontend
@@ -154,31 +112,27 @@ npm install
 npm run dev
 ```
 
-The Vite dev server runs on `http://127.0.0.1:5173` and proxies `/api` to the backend on port `8000`.
+Open `http://127.0.0.1:5173` for the dev UI, `http://127.0.0.1:8000/api/docs` for the backend API docs, or `http://127.0.0.1:8000` after building `frontend/dist`.
 
-### 3. Open the app
+On a fresh install, the root flow sends you through `/setup` first so you can create the local admin account.
 
-- **Dev UI:** `http://127.0.0.1:5173`
-- **Backend API docs:** `http://127.0.0.1:8000/api/docs`
-- **Production-style UI after a frontend build:** `http://127.0.0.1:8000`
+## Screenshots
 
-On a fresh install, the root app flow sends you through `/setup` first so you can create the single local admin account.
+### Admin console
 
-### 4. Validate your environment
+![SPF5000 admin Library page showing photo upload controls, collection overview, and the local asset browser](docs/assets/readme/admin-library.webp)
 
-```bash
-cd backend
-.venv/bin/python -m pytest
+### Display settings
 
-cd ../frontend
-npm run build
-```
+![SPF5000 Display settings page with slideshow behavior controls, behavior summary, and playlist cache controls](docs/assets/readme/display-settings.webp)
+
+### Fullscreen slideshow
+
+![SPF5000 fullscreen /display surface showing a synthetic landscape photo](docs/assets/readme/display.webp)
 
 ## Configuration
 
-SPF5000 keeps startup and runtime wiring in `spf5000.toml`. Application settings such as slideshow timing, selected collection, bootstrap completion, admin credentials, the display sleep schedule, and the optional display timezone live in DecentDB.
-
-Example config:
+SPF5000 keeps startup and runtime wiring in `spf5000.toml`. Application settings such as slideshow timing, selected collection, bootstrap state, admin credentials, display timezone, sleep schedule, themes, and optional weather state live in DecentDB.
 
 ```toml
 [server]
@@ -207,105 +161,80 @@ checkpoint_wal_threshold_bytes = 67108864
 Important notes:
 
 - Set `SPF5000_CONFIG` to use a different runtime config path.
-- Rate limiting is on by default; see *API and UX surface &#8594; Rate limiting* for `SPF5000_RATE_LIMIT` and `SPF5000_TRUST_PROXY`.
-- Set `security.session_secret` if you want admin sessions to survive backend restarts.
-- If `security.session_secret` is omitted, SPF5000 generates an ephemeral secret and admin sessions are invalidated on restart.
-- SPF5000 manages DecentDB WAL checkpointing from the backend. By default it checks logical WAL usage every 5 minutes, starts checking 60 seconds after startup, and checkpoints once usage reaches 64 MiB. DecentDB may still allocate a 64 MiB `.ddb.wal` file after small writes; Doctor reports this separately from logical usage.
-- Sleep scheduling and the optional display timezone are managed in-app and stored in DecentDB, not in `cron`, `systemd`, Chromium flags, or `spf5000.toml`.
-- Weather settings, cached conditions, active alerts, and refresh history live in DecentDB-backed application state rather than the runtime config file.
+- Set `security.session_secret` if you want admin sessions to survive backend restarts; otherwise an ephemeral secret is generated on each startup.
+- SPF5000 manages DecentDB WAL checkpointing from the backend; Doctor reports logical WAL usage and allocated WAL size separately.
+- Sleep scheduling, display timezone, weather, themes, and application settings are managed in-app and stored in DecentDB, not in `cron`, `systemd`, Chromium flags, or `spf5000.toml`.
+- Sessionless display endpoints are rate limited per client IP by default. See [`design/SPEC.md`](design/SPEC.md#implemented-api-surface) for the limits and the `SPF5000_RATE_LIMIT` / `SPF5000_TRUST_PROXY` controls.
+
+Full configuration reference: [`docs/SP5000_CONFIG.md`](docs/SP5000_CONFIG.md).
 
 ### Default managed storage layout
 
-By default, the backend manages these paths:
-
-- `backend/data/spf5000.ddb`
-- DecentDB sidecars beside the database, such as `backend/data/spf5000.ddb.wal`
-- `backend/data/fallback/empty-display.jpg`
-- `backend/data/sources/local-files/import/`
-- `backend/data/staging/imports/`
-- `backend/data/storage/originals/`
-- `backend/data/storage/variants/display/`
-- `backend/data/storage/variants/thumbnails/`
-
-### Supported image formats
-
-The backend currently recognizes:
-
-- `.jpg`
-- `.jpeg`
-- `.png`
-- `.webp`
-- `.bmp`
-- `.gif`
-- `.tif`
-- `.tiff`
-
-## Raspberry Pi appliance deployment
-
-SPF5000 is designed around a browser-kiosk runtime on **Raspberry Pi OS Desktop**.
-
-Recommended hardware and OS:
-
-- Raspberry Pi 3 or Raspberry Pi 4
-- Raspberry Pi OS with Desktop
-
-The supported appliance flow is:
-
-1. the Pi boots into the desktop automatically
-2. the backend starts as a `systemd` service
-3. Chromium launches in kiosk mode against local `/display`
-4. administrators manage the frame from another device on the LAN
-
-### Quick Pi install path
-
-```bash
-sudo raspi-config
-sudo raspi-config nonint do_blanking 1
-
-sudo mkdir -p /opt
-cd /opt
-sudo git clone https://github.com/sphildreth/spf5000.git
-sudo chown -R pi:pi /opt/spf5000
-
-cd /opt/spf5000
-sudo ./scripts/install-pi.sh --user pi
-sudo ./scripts/doctor.sh --user pi
-
-sudo reboot
+```text
+backend/data/
+  spf5000.ddb
+  fallback/
+    empty-display.jpg
+  sources/
+    local-files/
+      import/
+  staging/
+    imports/
+  storage/
+    originals/
+    variants/
+      display/
+      thumbnails/
 ```
 
-Then from another device on the LAN:
+## Architecture
+
+- **Backend:** FastAPI on Python 3.12+
+- **Frontend:** React 19 + TypeScript + Vite
+- **Structured state:** DecentDB 3.2.0 from PyPI, whose wheels bundle the native engine
+- **Binary storage:** local filesystem for originals, display derivatives, and thumbnails
+- **Display runtime:** Chromium kiosk mode on Raspberry Pi OS Desktop
 
 ```text
-http://<pi-hostname-or-ip>:8000/setup
+Local import folder  --->  LocalFilesProvider  --->  import service
+                                                        |
+                     +----------------------------------+----------------------------------+
+                     |                                                                     |
+                     v                                                                     v
+              DecentDB metadata/settings/bootstrap                           Filesystem originals +
+              state (PyPI package, bundled engine)                           display/thumbnail variants
+                                                                                       |
+                                                                                       v
+                                                                             /api/display/playlist
+                                                                                       |
+                                                                                       v
+                                                                         Chromium kiosk at /display
 ```
 
-### What the installer manages
+The fullscreen `/display` route is intentionally separate from the admin shell. It stays public, runs without admin chrome, uses a hidden cursor, preloads the next slide before transitioning, supports configurable background presentation, and renders an intentional black fullscreen sleep state during configured quiet hours. Quiet hours and fullscreen alerts pause the slideshow timers instead of advancing photographs behind the overlay.
 
-`scripts/install-pi.sh` automates:
+The kiosk is the single writer of the persisted playback cycle. Administrative previews use the read-only `/display?preview=1` route so inspecting the frame cannot move its playback cursor (ADR `0026`).
 
-- apt package installation for the supported Pi runtime
-- `backend/.venv` creation and backend dependency installation
-- DecentDB binding installation from the matching source archive plus native-library download from the matching release bundle
-- `frontend/dist` creation
-- runtime `spf5000.toml` generation
-- pre-install DecentDB backup archive creation, including `.ddb.wal` / `.ddb.shm` sidecars when present
-- `systemd` service installation and startup
-- Chromium autostart kiosk wiring
+## Documentation
 
-Useful companion scripts:
+User and operator guides:
 
-- `scripts/doctor.sh` — validates service state, local health checks, display playlist/sleep state, Chromium availability, and kiosk wiring
-- `scripts/uninstall-pi.sh` — removes appliance wiring while preserving data by default
+- [`docs/PI_SETUP_GUIDE.md`](docs/PI_SETUP_GUIDE.md) — end-to-end Raspberry Pi setup
+- [`docs/INSTALLER.md`](docs/INSTALLER.md) — installer, upgrade, doctor, and uninstall details
+- [`docs/BACKUP_AND_EXPORT_GUIDE.md`](docs/BACKUP_AND_EXPORT_GUIDE.md) — database backup/restore, upgrades, and collection media export
+- [`docs/SP5000_CONFIG.md`](docs/SP5000_CONFIG.md) — runtime configuration reference for `spf5000.toml`
+- [`docs/THEME_DEFINITION_GUIDE.md`](docs/THEME_DEFINITION_GUIDE.md) — token-based theme system
+- [`docs/PHOTOSYNC_RP4_GUIDE.md`](docs/PHOTOSYNC_RP4_GUIDE.md) — PhotoSync companion guide for Raspberry Pi 4 transfers
 
-For full appliance details, read:
+Architecture and product docs:
 
-- [`docs/PI_SETUP_GUIDE.md`](docs/PI_SETUP_GUIDE.md)
-- [`docs/INSTALLER.md`](docs/INSTALLER.md)
+- [`design/PRD.md`](design/PRD.md) — product goals and scope
+- [`design/SPEC.md`](design/SPEC.md) — technical specification and API surface
+- [`design/ADR.md`](design/ADR.md) — architecture decision record index
+- [`design/adr/`](design/adr/) — accepted and proposed ADRs, including `0027` for the PyPI DecentDB wheel and upgrade migration path
+- [`CHANGELOG.md`](CHANGELOG.md) — release notes following Keep a Changelog
 
 ## Development
-
-Backend commands assume `backend/.venv` exists; activate it or use `.venv/bin/python` explicitly. Frontend commands assume `cd frontend && npm install` has already been run.
 
 ### Common commands
 
@@ -313,158 +242,41 @@ Backend commands assume `backend/.venv` exists; activate it or use `.venv/bin/py
 | --- | --- |
 | Start backend | `make backend` |
 | Start frontend dev server | `make frontend` |
-| Run the default quality gates before a commit or PR | `./scripts/do-prechecks.py` |
-| Run all quality gates (Ruff and Playwright) | `./scripts/do-prechecks.py --include-lint --include-e2e` |
-| Run prechecks for one side of the stack | `./scripts/do-prechecks.py --frontend-only` |
 | Run backend tests | `make test` |
-| Run one backend test | `cd backend && .venv/bin/python -m pytest tests/test_health.py::test_health` |
-| Build the frontend | `cd frontend && npm run build` |
-| Preview the frontend build | `cd frontend && npm run preview` |
-| Start backend via helper script | `./scripts/dev-backend.sh` |
-| Start frontend via helper script | `./scripts/dev-frontend.sh` |
-| Build frontend via helper script | `./scripts/build-frontend.sh` |
+| Run default quality gates | `./scripts/do-prechecks.py` |
+| Run all quality gates (Ruff and Playwright) | `./scripts/do-prechecks.py --include-lint --include-e2e` |
+| Run one side of the stack | `./scripts/do-prechecks.py --frontend-only` / `--backend-only` |
+| Build frontend | `cd frontend && npm run build` |
+| Preview frontend build | `cd frontend && npm run preview` |
+| Start frontend coverage | `cd frontend && npm run test:coverage` |
 
-### Pre-commit quality gates
+`./scripts/do-prechecks.py` runs the repository gates in fail-fast order:
 
-`./scripts/do-prechecks.py` runs the repository gates in fail-fast order and prints a
-per-check timing summary:
-
-1. `git diff --check HEAD` for trailing whitespace and leftover conflict markers
-2. `tsc -b --force` — forced so a stale `frontend/tsconfig.app.tsbuildinfo` cannot hide type errors
+1. `git diff --check HEAD` for trailing whitespace and conflict markers
+2. `tsc -b --force`
 3. Vitest
 4. `npm run build`, rejecting warning output
 5. the backend pytest suite
-6. `ruff check backend` when `--include-lint` is passed
+6. `ruff check backend` with `--include-lint`
+7. Playwright with `--include-e2e`
 
-The script is read-only apart from normal build output; it never commits or pushes. Use
-`--list` to preview the plan and `--frontend-only` / `--backend-only` to narrow scope. It also
-checks up front that the backend virtualenv can load the DecentDB native library, because every
-backend test otherwise dies inside `ctypes` with an opaque error.
-
-`--include-e2e` adds Playwright last. It needs installed browsers
-(`cd frontend && npm run playwright:install`); the Playwright config then builds the frontend,
-starts its own backend on `127.0.0.1:8000` against a throwaway state directory, and shuts it
-down — so nothing has to be listening on that port and no run ever touches `backend/data`.
-Ruff is configured in `backend/pyproject.toml` and installed with the backend requirements;
-pass `--include-lint` to add the lint gate, which the CI backend job runs.
-
-Tests must pass on the first attempt; Vitest therefore runs without retries. Pass
-`--retries 1` only while debugging a timing-sensitive test. For coverage, run
-`cd frontend && npm run test:coverage`.
-
-`.github/workflows/ci.yml` runs the same gates: whitespace/parse checks and the frontend suite
-always, with the backend and Playwright jobs activating once the repository defines
-`DECENTDB_ARTIFACT_URL` (DecentDB is not published to PyPI — see *Prerequisites*).
+The script is read-only apart from normal build output and never commits or pushes. Backend and Playwright jobs in `.github/workflows/ci.yml` run the same gates now that the DecentDB wheel installs from PyPI with the backend requirements. `--include-e2e` needs Playwright browsers (`cd frontend && npm run playwright:install`), installs its own throwaway backend state on `127.0.0.1:8000`, and never touches `backend/data`.
 
 ### Versioning
 
-`VERSION` is the single source of truth. The backend loads and validates it at import time and
-reports it through `/api/health`, `/api/status`, and the Doctor page. When bumping, keep
-`backend/pyproject.toml`, `frontend/package.json` plus `frontend/package-lock.json`, the README
-badge, and the checked-in `backend/spf5000_backend.egg-info/PKG-INFO` in sync;
-`backend/tests/test_version.py` enforces those sources. Use Semantic Versioning and record
-user-visible changes in `CHANGELOG.md` under Keep a Changelog. Release tagging (`vX.Y.Z`) and
-GitHub releases remain a maintainer step. Theme `version` fields are theme-schema versions and
-must not be bumped with the application.
-
-### Production frontend serving
-
-When `frontend/dist` exists, FastAPI serves the built frontend directly. That lets a single backend process expose:
-
-- the admin UI
-- the setup/login flow
-- the public `/display` route
-- the API under `/api`
-
-## API and UX surface
-
-### User-facing routes
-
-- `/setup` — first-run bootstrap flow
-- `/login` — returning admin sign-in
-- `/admin` — protected admin shell
-- `/display` — public fullscreen slideshow route
-
-### Main API groups
-
-- health and system status
-- setup and auth/session
-- doctor diagnostics, support snapshots, and admin log viewing
-- settings, display timezone, and sleep schedule
-- weather settings, cached conditions, and alert status
-- themes and appearance
-- admin logs and rotated backup inspection
-- auto-scan configuration for local import
-- collections and assets
-- backup, restore, and collection export workflows
-- sources and local import
-- display config, public playlist with server-owned playback order, playback progress reporting, and public weather/alert overlays
-
-Browse the generated OpenAPI docs at:
-
-```text
-http://127.0.0.1:8000/api/docs
-```
-
-### Rate limiting
-
-Endpoints a frame or browser calls without an admin session are rate limited per client IP:
-
-| Endpoint | Limit |
-| --- | --- |
-| `POST /api/display/playlist/progress` | 240/minute |
-| `GET /api/display/playlist`, `GET /api/display/new-assets/count` | 120/minute |
-| `GET /api/display/weather`, `GET /api/display/alerts` | 60/minute |
-| `POST /api/auth/login` | 10/minute |
-| `POST /api/setup` | 5/minute |
-
-A misconfigured device therefore cannot flood the Pi. Slideshow playback ignores a rejected
-progress report, so the only visible effect would be losing the resumed position.
-
-Limits are enabled by default. Set `SPF5000_RATE_LIMIT=false` to disable them (the backend test
-suite does this), and `SPF5000_TRUST_PROXY=true` only when a reverse proxy terminates
-connections in front of the app, so `X-Forwarded-For` is trusted instead of the peer address.
-
-## Project structure
-
-```text
-backend/    FastAPI app, services, repositories, providers, tests
-frontend/   React + TypeScript + Vite admin and display UI
-design/     PRD, SPEC, ADR index, accepted architecture decisions
-docs/       Raspberry Pi setup, backup/export, and installer guides
-deploy/     systemd, autostart, and config templates
-graphics/   project artwork and logos
-scripts/    development and Pi appliance helper scripts
-```
-
-## Documentation
-
-Design and operational docs live in-repo:
-
-- [`design/PRD.md`](design/PRD.md) — product goals and scope
-- [`design/SPEC.md`](design/SPEC.md) — technical specification
-- [`design/ADR.md`](design/ADR.md) — architecture decision record index
-- [`design/adr/`](design/adr/) — accepted and proposed ADRs
-- [`CHANGELOG.md`](CHANGELOG.md) — release notes following Keep a Changelog
-- [`docs/PI_SETUP_GUIDE.md`](docs/PI_SETUP_GUIDE.md) — end-to-end Pi setup
-- [`docs/BACKUP_AND_EXPORT_GUIDE.md`](docs/BACKUP_AND_EXPORT_GUIDE.md) — database backup/restore and collection media export workflows
-- [`docs/INSTALLER.md`](docs/INSTALLER.md) — installer, doctor, and uninstall details
-- [`docs/THEME_DEFINITION_GUIDE.md`](docs/THEME_DEFINITION_GUIDE.md) — token-based theme system for admin and display surfaces
-- [`docs/SP5000_CONFIG.md`](docs/SP5000_CONFIG.md) — runtime configuration reference for `spf5000.toml`
-- [`docs/PHOTOSYNC_RP4_GUIDE.md`](docs/PHOTOSYNC_RP4_GUIDE.md) — PhotoSync companion guide for Raspberry Pi 4 transfers
+`VERSION` is the single source of truth. The backend loads and validates it at import time and reports it through `/api/health`, `/api/status`, and the Doctor page. When bumping, keep `backend/pyproject.toml`, `frontend/package.json` plus `frontend/package-lock.json`, the README badge, and `backend/spf5000_backend.egg-info/PKG-INFO` in sync; `backend/tests/test_version.py` enforces those sources. Use Semantic Versioning and record user-visible changes in [`CHANGELOG.md`](CHANGELOG.md). Theme `version` fields are theme-schema versions and must not be bumped with the application. Release tagging (`vX.Y.Z`) and GitHub releases remain a maintainer step.
 
 ## Current limits
 
-SPF5000 is intentionally focused:
-
-- weather currently supports one configured location and the U.S. National Weather Service provider
-- browser uploads support batch image ingestion into local collections
-- database backup and restore cover DecentDB state only; original media still requires collection export or other filesystem migration
-- destructive library management remains intentionally limited
-- authentication is single-admin and local-account only
-- one display writer is supported per playable scope; administrators should use the read-only `/display?preview=1` view rather than opening a second plain `/display` tab
-- generated display derivatives follow the fit mode configured at import time; changing the fit mode applies to future imports
-- the product is image-focused; video-first playback is not a goal for this version
+- Weather currently supports one configured location and the U.S. National Weather Service provider.
+- Browser uploads support batch image ingestion into local collections.
+- Database backup and restore cover DecentDB state only; original media still requires collection export or another filesystem-aware migration step.
+- Destructive library management remains intentionally limited.
+- Authentication is single-admin and local-account only.
+- One display writer is supported per playable scope; use the read-only `/display?preview=1` view for administration rather than opening a second plain `/display` tab.
+- Generated display derivatives follow the fit mode configured at import time; changing the fit mode applies to future imports.
+- The product is image-focused; video-first playback is not a goal for this version.
+- The standard installation path requires Python 3.12+ for the published DecentDB wheels.
 
 ## Contributing
 
@@ -473,11 +285,11 @@ Issues and pull requests are welcome.
 Before making large changes:
 
 1. read [`design/PRD.md`](design/PRD.md), [`design/SPEC.md`](design/SPEC.md), and [`design/ADR.md`](design/ADR.md)
-2. preserve the existing backend layering of routes, services, repositories, and providers
+2. preserve the backend layering of routes, services, repositories, and providers
 3. keep frontend API access under `frontend/src/api/`
 4. do not silently diverge from accepted ADRs
 
-If your change affects runtime behavior, storage boundaries, provider behavior, display rendering, or other accepted architectural decisions, add a new ADR under `design/adr/` instead of rewriting history away.
+If your change affects runtime behavior, storage boundaries, provider behavior, display rendering, deployment, or other accepted architectural decisions, add a new ADR under `design/adr/` instead of rewriting history away.
 
 ## License
 

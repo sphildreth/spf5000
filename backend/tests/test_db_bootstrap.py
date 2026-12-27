@@ -97,6 +97,31 @@ def test_startup_recovers_from_unreadable_database_bootstrap_failure(
         assert "settings" in set(conn.list_tables())
 
 
+def test_bootstrap_replaces_legacy_weather_alerts_index(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_settings(monkeypatch, tmp_path)
+    bootstrap.initialize_runtime()
+
+    with get_connection() as conn:
+        conn.execute("drop index if exists idx_weather_alerts_provider_location")
+        conn.execute(
+            "create index idx_weather_alerts_provider_location "
+            "on weather_alerts (provider_name, location_key, display_priority)"
+        )
+
+    bootstrap.bootstrap_database()
+
+    with get_connection() as conn:
+        index = next(
+            item
+            for item in conn.list_indexes()
+            if item["name"] == "idx_weather_alerts_provider_location"
+        )
+        assert index["columns"] == ["provider_name", "location_key"]
+
+
 def test_initialize_runtime_reraises_nonrecoverable_database_errors(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

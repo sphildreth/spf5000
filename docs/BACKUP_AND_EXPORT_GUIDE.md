@@ -126,6 +126,22 @@ The archive contains:
 
 If some originals are missing from managed storage, SPF5000 skips them and records that fact in the manifest. If no exportable originals remain, the export fails instead of giving you a misleading empty media archive.
 
+## Upgrading SPF5000 and DecentDB
+
+Upgrades are explicit. Bump the `decentdb==` pin in `backend/requirements.txt` when moving to a newer DecentDB release, test it, then update the checkout on the Pi and re-run `scripts/install-pi.sh`.
+
+During an upgrade the installer:
+
+1. stops the backend service
+2. archives the current DecentDB database plus its sidecars under `installer-backups/`
+3. installs the pinned backend requirements from PyPI
+4. probes the existing database with the installed engine
+5. if the database uses a legacy on-disk format, downloads the matching `decentdb-migrate` executable from the DecentDB GitHub release for the pinned version, writes a new current-format database file, validates it, and replaces the active file
+
+If the database is already in the current format, no migration tool is downloaded. If validation fails, the installer exits before starting the service and leaves the pre-install backup in place.
+
+The pre-migration backup keeps the old database format. To roll back to it later, restore it together with the matching older SPF5000/DecentDB backend, or migrate that archived copy before opening it with the current engine.
+
 ## Migration and cloning guidance
 
 For V1, think in terms of two separate workflows:

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-27
+
+### Changed
+
+- Refreshed backend dependencies: FastAPI 0.169.0, Uvicorn 0.58.0, python-multipart 0.0.37, croniter 8.0.1, and Ruff 0.17.8. Pinned Ruff's selected rules in `backend/pyproject.toml` to preserve the existing lint gate.
+- Refreshed frontend tooling via the merged dependency update: React Router 7.18.8, Vite 8.4.6, TypeScript 7.1.2, Playwright 1.66.1, jsdom 31.3.0, `@vitejs/plugin-react` 6.4.0, and related packages.
+- Switched DecentDB to the published PyPI `decentdb==3.2.0` wheel, removing the manual checkout/build, GitHub release download, `vendor/decentdb/` staging, and `DECENTDB_NATIVE_LIB` wiring from local development, CI, and the Pi installer. The published wheels require Python 3.12+.
+- The Pi installer now checks existing DecentDB database compatibility during upgrades and migrates legacy on-disk formats with the matching `decentdb-migrate` release tool after taking its pre-install backup.
+
+### Fixed
+
+- Updated the `weather_alerts` index to `(provider_name, location_key)` and replaced legacy three-column indexes on startup so cached alert queries return rows correctly under DecentDB 3.x fast paths.
+
 ## [1.2.0] - 2026-12-05
 
 ### Added
@@ -71,7 +84,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Added single-admin bootstrap and session-cookie authentication for admin routes while keeping `/display` publicly accessible.
 
-[Unreleased]: https://github.com/sphildreth/spf5000/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/sphildreth/spf5000/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/sphildreth/spf5000/releases/tag/v1.3.0
 [1.2.0]: https://github.com/sphildreth/spf5000/releases/tag/v1.2.0
 [1.1.0]: https://github.com/sphildreth/spf5000/releases/tag/v1.1.0
 [1.0.0]: https://github.com/sphildreth/spf5000/releases/tag/v1.0.0

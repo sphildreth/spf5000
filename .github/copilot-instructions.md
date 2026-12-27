@@ -27,7 +27,7 @@
 - Frontend coverage: `cd frontend && npm run test:coverage` (V8 provider; covers `src/api`, `components`, `context`, `hooks`)
 - Convenience scripts: `scripts/dev-backend.sh`, `scripts/dev-frontend.sh`, `scripts/build-frontend.sh`
 - Pre-commit quality gates: `./scripts/do-prechecks.py` (fail-fast aggregate gate; `--list` previews, `--frontend-only`/`--backend-only` narrow scope, `--include-lint` adds Ruff, `--include-e2e` adds Playwright — which needs installed browsers and a free `127.0.0.1:8000` because the Playwright config starts its own backend — and `--retries N` only for debugging a timing-sensitive test)
-- CI: `.github/workflows/ci.yml` runs the same script; the backend and e2e jobs stay skipped until the repository defines the `DECENTDB_ARTIFACT_URL` variable, because DecentDB is not on PyPI
+- CI: `.github/workflows/ci.yml` runs the same script; backend tests, Ruff lint, and Playwright run normally because DecentDB is installed from its pinned PyPI wheel with the backend requirements
 - Browser testing: use the Playwright MCP server from `.vscode/mcp.json` together with `.github/skills/webapp-testing/`
 - Linting: backend lint is `backend/.venv/bin/python -m ruff check backend`, configured in `backend/pyproject.toml`; `./scripts/do-prechecks.py --include-lint` runs it, and the CI backend job enables that gate. The frontend has no separate lint command; TypeScript and Vitest are the frontend gates.
 
